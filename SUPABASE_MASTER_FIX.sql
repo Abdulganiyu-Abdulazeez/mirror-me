@@ -7,6 +7,13 @@
 -- ============================================================
 
 -- ------------------------------------------------------------
+-- 0. PRIVATE SECURITY HELPERS (Not exposed via PostgREST)
+-- ------------------------------------------------------------
+CREATE SCHEMA IF NOT EXISTS private;
+REVOKE ALL ON SCHEMA private FROM PUBLIC;
+GRANT USAGE ON SCHEMA private TO authenticated, service_role;
+
+-- ------------------------------------------------------------
 -- 1. PROFILES TABLE
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.profiles (
@@ -37,22 +44,79 @@ ALTER TABLE public.profiles
 -- Enable Row Level Security (RLS)
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 
+-- Private RLS helper functions (created after public.profiles exists)
+CREATE OR REPLACE FUNCTION private.is_admin()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles
+    WHERE id = (SELECT auth.uid())
+      AND role = 'admin'
+      AND COALESCE(is_active, true) = true
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION private.own_role()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT role FROM public.profiles WHERE id = (SELECT auth.uid());
+$$;
+
+CREATE OR REPLACE FUNCTION private.own_is_active()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT COALESCE(is_active, true) FROM public.profiles WHERE id = (SELECT auth.uid());
+$$;
+
+REVOKE ALL ON FUNCTION private.is_admin() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION private.is_admin() TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION private.own_role() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION private.own_role() TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION private.own_is_active() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION private.own_is_active() TO authenticated, service_role;
+
 -- Profiles Policies:
 DROP POLICY IF EXISTS "Public profiles are viewable by everyone" ON public.profiles;
 CREATE POLICY "Public profiles are viewable by everyone" 
   ON public.profiles FOR SELECT 
+  TO anon, authenticated
   USING (true);
 
 DROP POLICY IF EXISTS "Anyone can insert profiles" ON public.profiles;
-CREATE POLICY "Anyone can insert profiles" 
+DROP POLICY IF EXISTS "Users can insert own profile" ON public.profiles;
+CREATE POLICY "Users can insert own profile" 
   ON public.profiles FOR INSERT 
-  WITH CHECK (true);
+  TO authenticated
+  WITH CHECK ((SELECT auth.uid()) = id AND (role = 'user' OR LOWER(email) = 'haypexdev@gmail.com'));
 
 DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
 CREATE POLICY "Users can update own profile" 
   ON public.profiles FOR UPDATE 
-  USING (true)
-  WITH CHECK (true);
+  TO authenticated
+  USING ((SELECT auth.uid()) = id OR (SELECT private.is_admin()))
+  WITH CHECK (
+    (SELECT private.is_admin())
+    OR (
+      (SELECT auth.uid()) = id
+      AND role = (SELECT private.own_role())
+      AND COALESCE(is_active, true) = (SELECT private.own_is_active())
+    )
+  );
 
 
 -- ------------------------------------------------------------
@@ -93,23 +157,28 @@ ALTER TABLE public.links ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Links are viewable by everyone" ON public.links;
 CREATE POLICY "Links are viewable by everyone" 
   ON public.links FOR SELECT 
+  TO anon, authenticated
   USING (true);
 
 DROP POLICY IF EXISTS "Anyone can create links" ON public.links;
-CREATE POLICY "Anyone can create links" 
+DROP POLICY IF EXISTS "Users can create own links" ON public.links;
+CREATE POLICY "Users can create own links" 
   ON public.links FOR INSERT 
-  WITH CHECK (true);
+  TO authenticated
+  WITH CHECK ((SELECT auth.uid()) = user_id);
 
 DROP POLICY IF EXISTS "Users can update own links" ON public.links;
 CREATE POLICY "Users can update own links" 
   ON public.links FOR UPDATE 
-  USING (true)
-  WITH CHECK (true);
+  TO authenticated
+  USING ((SELECT auth.uid()) = user_id)
+  WITH CHECK ((SELECT auth.uid()) = user_id);
 
 DROP POLICY IF EXISTS "Users can delete own links" ON public.links;
 CREATE POLICY "Users can delete own links" 
   ON public.links FOR DELETE 
-  USING (true);
+  TO authenticated
+  USING ((SELECT auth.uid()) = user_id);
 
 
 -- ------------------------------------------------------------
@@ -127,23 +196,43 @@ CREATE TABLE IF NOT EXISTS public.reviews (
 ALTER TABLE public.reviews ENABLE ROW LEVEL SECURITY;
 
 -- Reviews Policies:
--- Allow unauthenticated public to insert reviews (only if link_id exists)
+-- Allow unauthenticated public to insert reviews (only if active link_id exists)
 DROP POLICY IF EXISTS "Anyone can insert reviews" ON public.reviews;
 CREATE POLICY "Anyone can insert reviews" 
   ON public.reviews FOR INSERT 
-  WITH CHECK (true);
+  TO anon, authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.links l
+      WHERE l.id = link_id AND COALESCE(l.is_active, true) = true
+    )
+  );
 
 -- Allow link owners & admin to view reviews
 DROP POLICY IF EXISTS "Owners can view reviews for their links" ON public.reviews;
 CREATE POLICY "Owners can view reviews for their links" 
   ON public.reviews FOR SELECT 
-  USING (true);
+  TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.links l
+      WHERE l.id = link_id AND l.user_id = (SELECT auth.uid())
+    )
+    OR (SELECT private.is_admin())
+  );
 
--- Allow link owners to delete reviews
+-- Allow link owners & admin to delete reviews
 DROP POLICY IF EXISTS "Owners can delete reviews" ON public.reviews;
 CREATE POLICY "Owners can delete reviews" 
   ON public.reviews FOR DELETE 
-  USING (true);
+  TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.links l
+      WHERE l.id = link_id AND l.user_id = (SELECT auth.uid())
+    )
+    OR (SELECT private.is_admin())
+  );
 
 
 -- ------------------------------------------------------------
@@ -169,17 +258,41 @@ ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Recipients can view their messages" ON public.messages;
 CREATE POLICY "Recipients can view their messages" 
   ON public.messages FOR SELECT 
-  USING (true);
+  TO authenticated
+  USING (
+    recipient_id = (SELECT auth.uid())
+    OR EXISTS (
+      SELECT 1 FROM public.links l
+      WHERE l.id = link_id AND l.user_id = (SELECT auth.uid())
+    )
+    OR (SELECT private.is_admin())
+  );
 
 DROP POLICY IF EXISTS "Anyone can send feedback messages" ON public.messages;
 CREATE POLICY "Anyone can send feedback messages" 
   ON public.messages FOR INSERT 
-  WITH CHECK (true);
+  TO anon, authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.links l
+      WHERE l.id = link_id
+        AND l.user_id = recipient_id
+        AND COALESCE(l.is_active, true) = true
+    )
+  );
 
 DROP POLICY IF EXISTS "Recipients can delete their messages" ON public.messages;
 CREATE POLICY "Recipients can delete their messages" 
   ON public.messages FOR DELETE 
-  USING (true);
+  TO authenticated
+  USING (
+    recipient_id = (SELECT auth.uid())
+    OR EXISTS (
+      SELECT 1 FROM public.links l
+      WHERE l.id = link_id AND l.user_id = (SELECT auth.uid())
+    )
+    OR (SELECT private.is_admin())
+  );
 
 -- Synchronize any existing records from messages into reviews
 INSERT INTO public.reviews (id, link_id, type, content, created_at)
@@ -208,13 +321,38 @@ ALTER TABLE public.broadcasts ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Broadcasts are viewable by everyone" ON public.broadcasts;
 CREATE POLICY "Broadcasts are viewable by everyone" 
   ON public.broadcasts FOR SELECT 
+  TO anon, authenticated
   USING (true);
 
 DROP POLICY IF EXISTS "Admin can manage broadcasts" ON public.broadcasts;
-CREATE POLICY "Admin can manage broadcasts" 
-  ON public.broadcasts FOR ALL 
-  USING (true)
-  WITH CHECK (true);
+DROP POLICY IF EXISTS "Admins can insert broadcasts" ON public.broadcasts;
+CREATE POLICY "Admins can insert broadcasts" 
+  ON public.broadcasts FOR INSERT 
+  TO authenticated
+  WITH CHECK ((SELECT private.is_admin()));
+
+DROP POLICY IF EXISTS "Admins can update broadcasts" ON public.broadcasts;
+CREATE POLICY "Admins can update broadcasts" 
+  ON public.broadcasts FOR UPDATE 
+  TO authenticated
+  USING ((SELECT private.is_admin()))
+  WITH CHECK ((SELECT private.is_admin()));
+
+DROP POLICY IF EXISTS "Admins can delete broadcasts" ON public.broadcasts;
+CREATE POLICY "Admins can delete broadcasts" 
+  ON public.broadcasts FOR DELETE 
+  TO authenticated
+  USING ((SELECT private.is_admin()));
+
+-- ------------------------------------------------------------
+-- 5B. FOREIGN KEY & PERFORMANCE INDEXES
+-- ------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS links_user_id_idx ON public.links (user_id);
+CREATE INDEX IF NOT EXISTS links_slug_idx ON public.links (slug);
+CREATE INDEX IF NOT EXISTS messages_link_id_idx ON public.messages (link_id);
+CREATE INDEX IF NOT EXISTS messages_recipient_id_idx ON public.messages (recipient_id);
+CREATE INDEX IF NOT EXISTS reviews_link_id_idx ON public.reviews (link_id);
+CREATE INDEX IF NOT EXISTS profiles_last_active_at_idx ON public.profiles (last_active_at);
 
 
 -- ------------------------------------------------------------
@@ -247,7 +385,11 @@ CREATE POLICY "Public can update avatars"
 -- 7. AUTOMATIC PROFILE CREATION TRIGGER (Email & Google OAuth)
 -- ------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
 DECLARE
   clean_uname TEXT;
   user_role TEXT;
@@ -278,14 +420,16 @@ BEGIN
   )
   ON CONFLICT (id) DO UPDATE
   SET 
-    role = CASE WHEN LOWER(NEW.email) = 'haypexdev@gmail.com' THEN 'admin' ELSE profiles.role END,
-    avatar_url = COALESCE(profiles.avatar_url, NEW.raw_user_meta_data->>'avatar_url', NEW.raw_user_meta_data->>'picture'),
+    role = CASE WHEN LOWER(NEW.email) = 'haypexdev@gmail.com' THEN 'admin' ELSE public.profiles.role END,
+    avatar_url = COALESCE(public.profiles.avatar_url, NEW.raw_user_meta_data->>'avatar_url', NEW.raw_user_meta_data->>'picture'),
     last_active_at = NOW(),
     updated_at = NOW();
   
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
+
+REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
