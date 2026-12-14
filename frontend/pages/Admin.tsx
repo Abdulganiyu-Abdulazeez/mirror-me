@@ -1,23 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Users, 
-  MessageSquare, 
-  Radio, 
-  Sparkles, 
-  ShieldAlert, 
-  CheckCircle2, 
-  XCircle, 
-  Trash2, 
-  Clock, 
-  Filter,
-  Send,
-  Volume2
-} from 'lucide-react';
+import { Users, MessageSquare, Radio, Sparkles, Trash2, Send, Mic, RefreshCw, X } from 'lucide-react';
 import { api } from '../services/api';
 import { StorageService } from '../services/storage';
 import { aiService } from '../services/gemini';
 import { Message, User, Broadcast } from '../types';
 import AudioPlayer from '../components/AudioPlayer';
+import Avatar from '../components/Avatar';
 
 const Admin: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'users' | 'broadcasts' | 'reflections'>('users');
@@ -45,6 +33,7 @@ const Admin: React.FC = () => {
 
   // Moderation state
   const [moderatingUserId, setModeratingUserId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const fetchAdminData = async () => {
     try {
@@ -104,7 +93,8 @@ const Admin: React.FC = () => {
       setBroadcasts(prev => [created, ...prev]);
       setBroadcastTitle('');
       setBroadcastMessage('');
-      alert('Broadcast published successfully! It will now appear on user dashboards.');
+      setNotice('Announcement published. Users will see it on their inbox.');
+      window.setTimeout(() => setNotice(null), 3000);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to publish broadcast';
       alert(msg);
@@ -137,308 +127,196 @@ const Admin: React.FC = () => {
     setIsAnalyzing(false);
   };
 
+  const lastActive = (u: User) =>
+    u.lastActiveAt
+      ? new Date(u.lastActiveAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : '—';
+
+  const tabs = [
+    { id: 'users' as const, label: 'Users', count: users.length, icon: Users },
+    { id: 'broadcasts' as const, label: 'Announcements', count: broadcasts.length, icon: Radio },
+    { id: 'reflections' as const, label: 'Messages', count: messages.length, icon: MessageSquare }
+  ];
+
+  const ModerateButton: React.FC<{ u: User; isActive: boolean }> = ({ u, isActive }) =>
+    u.email.toLowerCase() === 'haypexdev@gmail.com' ? (
+      <span className="text-xs text-subtle">Owner</span>
+    ) : (
+      <button
+        onClick={() => handleToggleUserActive(u.id, isActive)}
+        disabled={moderatingUserId === u.id}
+        className={`btn btn-sm ${isActive ? 'btn-danger' : 'btn-secondary'}`}
+      >
+        {moderatingUserId === u.id ? 'Saving...' : isActive ? 'Suspend' : 'Reactivate'}
+      </button>
+    );
+
+  const StatusDot: React.FC<{ isActive: boolean }> = ({ isActive }) => (
+    <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${isActive ? 'text-success' : 'text-danger'}`}>
+      <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-success' : 'bg-danger'}`} />
+      {isActive ? 'Active' : 'Suspended'}
+    </span>
+  );
+
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-28 pb-16">
-      {/* Header */}
-      <header className="mb-10">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-500/10 border border-purple-500/20 text-purple-400 text-xs font-bold mb-3">
-          <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse" />
-          Restricted Admin Workstation
+    <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-20 sm:pt-24 pb-16">
+      <header className="flex items-end justify-between gap-4 mb-6">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold">Admin</h1>
+          <p className="text-sm text-muted mt-1">Users, announcements and platform activity.</p>
         </div>
-        <h2 className="text-3xl sm:text-4xl font-extrabold mb-2 tracking-tight">Admin Workstation</h2>
-        <p className="text-slate-400 text-sm sm:text-base">
-          Platform oversight, user directory, account moderation, and global broadcast announcements.
-        </p>
+        <button onClick={fetchAdminData} className="icon-btn" title="Refresh" aria-label="Refresh">
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+        </button>
       </header>
 
-      {/* High-Level Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 mb-10">
-        <StatCard title="Total Users" value={stats.totalUsers || users.length} icon="👥" color="indigo" />
-        <StatCard title="Total Reflections" value={stats.totalMessages || messages.length} icon="💬" color="purple" />
-        <StatCard title="Voice Notes" value={stats.voiceNotes || messages.filter(m => m.contentType === 'audio').length} icon="🎙️" color="pink" />
-        <StatCard title="Active Mirrors" value={stats.activeLinks} icon="🪞" color="emerald" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-line border border-line rounded-2xl overflow-hidden mb-8">
+        <StatCard title="Users" value={stats.totalUsers || users.length} />
+        <StatCard title="Messages" value={stats.totalMessages || messages.length} />
+        <StatCard title="Voice notes" value={stats.voiceNotes || messages.filter(m => m.contentType === 'audio').length} />
+        <StatCard title="Active links" value={stats.activeLinks} />
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="flex border-b border-white/10 mb-8 overflow-x-auto no-scrollbar gap-2">
-        <button
-          onClick={() => setActiveTab('users')}
-          className={`flex items-center gap-2 py-3 px-5 text-sm font-bold border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'users'
-              ? 'border-indigo-500 text-white bg-indigo-500/10 rounded-t-xl'
-              : 'border-transparent text-slate-400 hover:text-white'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          User Directory ({users.length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab('broadcasts')}
-          className={`flex items-center gap-2 py-3 px-5 text-sm font-bold border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'broadcasts'
-              ? 'border-indigo-500 text-white bg-indigo-500/10 rounded-t-xl'
-              : 'border-transparent text-slate-400 hover:text-white'
-          }`}
-        >
-          <Radio className="w-4 h-4" />
-          Broadcast System ({broadcasts.length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab('reflections')}
-          className={`flex items-center gap-2 py-3 px-5 text-sm font-bold border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'reflections'
-              ? 'border-indigo-500 text-white bg-indigo-500/10 rounded-t-xl'
-              : 'border-transparent text-slate-400 hover:text-white'
-          }`}
-        >
-          <MessageSquare className="w-4 h-4" />
-          Reflections & AI Logs ({messages.length})
-        </button>
+      <div className="flex gap-1 border-b border-line mb-6 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0">
+        {tabs.map(({ id, label, count, icon: Icon }) => (
+          <button
+            key={id}
+            onClick={() => setActiveTab(id)}
+            className={`flex items-center gap-2 h-11 px-3 text-sm font-medium border-b-2 -mb-px whitespace-nowrap transition-colors ${
+              activeTab === id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'
+            }`}
+          >
+            <Icon className="w-4 h-4" />
+            {label}
+            <span className="text-xs text-subtle tabular-nums">{count}</span>
+          </button>
+        ))}
       </div>
+
+      {notice && <div className="mb-5 p-3 rounded-xl bg-success-soft text-success text-sm">{notice}</div>}
 
       {loading ? (
-        <div className="flex justify-center items-center py-20">
-          <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-        </div>
+        <div className="space-y-3">{[0, 1, 2].map(i => <div key={i} className="card h-16 animate-pulse" />)}</div>
       ) : (
         <>
-          {/* TAB 1: USER DIRECTORY & MODERATION */}
           {activeTab === 'users' && (
-            <div className="space-y-6">
-              {/* Filter controls */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 glass p-4 sm:p-5 rounded-2xl border-white/10">
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400">
-                  <Filter className="w-4 h-4" />
-                  Filter by Activity
-                </div>
-                <div className="grid grid-cols-4 gap-2">
-                  {(['all', '1d', '7d', '30d'] as const).map(filter => (
-                    <button
-                      key={filter}
-                      onClick={() => setActivityFilter(filter)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                        activityFilter === filter
-                          ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-600/30'
-                          : 'bg-white/5 text-slate-400 border-white/10 hover:text-white'
-                      }`}
-                    >
-                      {filter === 'all' ? 'All Users' : filter.toUpperCase()}
-                    </button>
-                  ))}
-                </div>
+            <div className="space-y-4">
+              <div className="segmented sm:max-w-sm" role="group" aria-label="Filter by last activity">
+                {(['all', '1d', '7d', '30d'] as const).map(f => (
+                  <button key={f} aria-pressed={activityFilter === f} onClick={() => setActivityFilter(f)}>
+                    {f === 'all' ? 'All' : f === '1d' ? '24h' : f}
+                  </button>
+                ))}
               </div>
 
-              {/* Users Table */}
-              <div className="glass rounded-[2rem] border border-white/10 overflow-hidden shadow-2xl">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-sm">
-                    <thead className="bg-white/5 text-xs font-bold uppercase tracking-wider text-slate-400 border-b border-white/10">
-                      <tr>
-                        <th className="py-4 px-6">User</th>
-                        <th className="py-4 px-6">Role</th>
-                        <th className="py-4 px-6">Status</th>
-                        <th className="py-4 px-6">Last Active</th>
-                        <th className="py-4 px-6 text-right">Moderation</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5">
-                      {users.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="py-12 text-center text-slate-400">
-                            No users match this filter criteria.
-                          </td>
-                        </tr>
-                      ) : (
-                        users.map(u => {
-                          const isActive = u.isActive !== false;
-                          const isPrimaryAdmin = u.email.toLowerCase() === 'haypexdev@gmail.com';
+              {users.length === 0 ? (
+                <div className="card p-10 text-center text-sm text-muted">No users active in this period.</div>
+              ) : (
+                <>
+                  {/* Mobile: cards */}
+                  <div className="md:hidden space-y-2">
+                    {users.map(u => {
+                      const isActive = u.isActive !== false;
+                      return (
+                        <div key={u.id} className="card p-3.5">
+                          <div className="flex items-center gap-3">
+                            <Avatar user={u} size={40} />
+                            <div className="min-w-0 flex-1">
+                              <p className="font-medium truncate">
+                                @{u.username}
+                                {u.role === 'admin' && <span className="chip ml-2 !text-accent">admin</span>}
+                              </p>
+                              <p className="text-xs text-muted truncate">{u.email}</p>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 mt-3 pt-3 border-t border-line">
+                            <div className="flex flex-col gap-0.5">
+                              <StatusDot isActive={isActive} />
+                              <span className="text-xs text-subtle">Last seen {lastActive(u)}</span>
+                            </div>
+                            <ModerateButton u={u} isActive={isActive} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
 
+                  {/* Desktop: table */}
+                  <div className="hidden md:block card overflow-hidden">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="text-left text-xs text-subtle border-b border-line">
+                          <th className="font-medium py-3 px-4">User</th>
+                          <th className="font-medium py-3 px-4">Role</th>
+                          <th className="font-medium py-3 px-4">Status</th>
+                          <th className="font-medium py-3 px-4">Last active</th>
+                          <th className="py-3 px-4" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-line">
+                        {users.map(u => {
+                          const isActive = u.isActive !== false;
                           return (
-                            <tr key={u.id} className="hover:bg-white/[0.02] transition-colors">
-                              <td className="py-4 px-6">
-                                <div className="flex items-center gap-3">
-                                  {u.avatarUrl ? (
-                                    <img 
-                                      src={u.avatarUrl} 
-                                      alt={u.username} 
-                                      className="w-10 h-10 rounded-full object-cover border border-white/10 shrink-0" 
-                                    />
-                                  ) : (
-                                    <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-indigo-600 to-purple-600 flex items-center justify-center font-bold text-white uppercase text-sm shrink-0">
-                                      {u.username[0] || 'U'}
-                                    </div>
-                                  )}
-                                  <div>
-                                    <div className="font-bold text-white flex items-center gap-1.5">
-                                      @{u.username}
-                                    </div>
-                                    <div className="text-xs text-slate-400 font-mono">
-                                      {u.email}
-                                    </div>
+                            <tr key={u.id} className="hover:bg-raised/50">
+                              <td className="py-3 px-4">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <Avatar user={u} size={34} />
+                                  <div className="min-w-0">
+                                    <p className="font-medium truncate">@{u.username}</p>
+                                    <p className="text-xs text-muted truncate max-w-[260px]">{u.email}</p>
                                   </div>
                                 </div>
                               </td>
-
-                              <td className="py-4 px-6">
-                                <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
-                                  u.role === 'admin'
-                                    ? 'bg-purple-500/20 text-purple-300 border-purple-500/30'
-                                    : 'bg-white/5 text-slate-400 border-white/10'
-                                }`}>
-                                  {u.role || 'user'}
-                                </span>
-                              </td>
-
-                              <td className="py-4 px-6">
-                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${
-                                  isActive
-                                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                                    : 'bg-red-500/10 text-red-400 border-red-500/20'
-                                }`}>
-                                  {isActive ? (
-                                    <>
-                                      <CheckCircle2 className="w-3.5 h-3.5" />
-                                      Active
-                                    </>
-                                  ) : (
-                                    <>
-                                      <XCircle className="w-3.5 h-3.5" />
-                                      Suspended
-                                    </>
-                                  )}
-                                </span>
-                              </td>
-
-                              <td className="py-4 px-6 text-xs text-slate-400">
-                                <div className="flex items-center gap-1.5">
-                                  <Clock className="w-3.5 h-3.5 text-slate-500" />
-                                  {u.lastActiveAt 
-                                    ? new Date(u.lastActiveAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-                                    : 'Recently'}
-                                </div>
-                              </td>
-
-                              <td className="py-4 px-6 text-right">
-                                {isPrimaryAdmin ? (
-                                  <span className="text-[11px] text-slate-500 italic">Protected</span>
-                                ) : (
-                                  <button
-                                    onClick={() => handleToggleUserActive(u.id, isActive)}
-                                    disabled={moderatingUserId === u.id}
-                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border disabled:opacity-50 ${
-                                      isActive
-                                        ? 'bg-red-500/10 text-red-400 border-red-500/30 hover:bg-red-500/20'
-                                        : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20'
-                                    }`}
-                                  >
-                                    {moderatingUserId === u.id 
-                                      ? 'Updating...' 
-                                      : isActive ? 'Deactivate User' : 'Activate User'}
-                                  </button>
-                                )}
-                              </td>
+                              <td className="py-3 px-4 capitalize text-muted">{u.role || 'user'}</td>
+                              <td className="py-3 px-4"><StatusDot isActive={isActive} /></td>
+                              <td className="py-3 px-4 text-muted tabular-nums">{lastActive(u)}</td>
+                              <td className="py-3 px-4 text-right"><ModerateButton u={u} isActive={isActive} /></td>
                             </tr>
                           );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
-          {/* TAB 2: BROADCAST SYSTEM */}
           {activeTab === 'broadcasts' && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-              {/* Broadcast Creator Form */}
-              <div className="lg:col-span-1 glass p-6 sm:p-8 rounded-[2rem] border border-white/10 shadow-xl space-y-5 h-fit">
+            <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-6 items-start">
+              <form onSubmit={handlePublishBroadcast} className="card p-4 sm:p-5 space-y-4 lg:sticky lg:top-20">
                 <div>
-                  <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                    <Radio className="w-5 h-5 text-indigo-400" />
-                    Publish Broadcast
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Send global update banners visible across user dashboards.
-                  </p>
+                  <h2 className="font-semibold font-sans tracking-normal">New announcement</h2>
+                  <p className="text-xs text-muted mt-0.5">Shows at the top of every user's inbox.</p>
                 </div>
+                <div>
+                  <label className="label" htmlFor="bc-title">Title</label>
+                  <input id="bc-title" type="text" value={broadcastTitle} onChange={e => setBroadcastTitle(e.target.value)} placeholder="Scheduled maintenance" className="field" required />
+                </div>
+                <div>
+                  <label className="label" htmlFor="bc-msg">Message</label>
+                  <textarea id="bc-msg" rows={4} value={broadcastMessage} onChange={e => setBroadcastMessage(e.target.value)} className="field resize-none" required />
+                </div>
+                <button type="submit" disabled={isPublishingBroadcast} className="btn btn-primary w-full">
+                  <Send className="w-4 h-4" />
+                  {isPublishingBroadcast ? 'Publishing...' : 'Publish'}
+                </button>
+              </form>
 
-                <form onSubmit={handlePublishBroadcast} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                      Announcement Title
-                    </label>
-                    <input 
-                      type="text" 
-                      value={broadcastTitle}
-                      onChange={(e) => setBroadcastTitle(e.target.value)}
-                      placeholder="e.g., Scheduled Maintenance"
-                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-                      Message Content
-                    </label>
-                    <textarea 
-                      rows={4}
-                      value={broadcastMessage}
-                      onChange={(e) => setBroadcastMessage(e.target.value)}
-                      placeholder="Enter announcement text for all platform users..."
-                      className="w-full bg-white/5 border border-white/10 rounded-xl p-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-                      required
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isPublishingBroadcast}
-                    className="w-full py-3 bg-gradient-to-r from-indigo-600 to-purple-600 hover:opacity-95 text-white rounded-xl font-bold text-sm transition-all shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 active:scale-95"
-                  >
-                    <Send className="w-4 h-4" />
-                    {isPublishingBroadcast ? 'Publishing...' : 'Publish to Dashboards'}
-                  </button>
-                </form>
-              </div>
-
-              {/* Active Broadcasts List */}
-              <div className="lg:col-span-2 space-y-4">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-                  Active Announcements ({broadcasts.length})
-                </h3>
-
+              <div className="space-y-2">
                 {broadcasts.length === 0 ? (
-                  <div className="p-12 glass rounded-3xl border border-dashed border-white/10 text-center">
-                    <p className="text-slate-400 text-sm">No announcements published yet.</p>
-                  </div>
+                  <div className="card p-10 text-center text-sm text-muted">No announcements yet.</div>
                 ) : (
                   broadcasts.map(b => (
-                    <div 
-                      key={b.id}
-                      className="p-5 rounded-2xl glass border border-white/10 flex items-start justify-between gap-4 shadow-md"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 text-[10px] font-bold uppercase tracking-wider border border-indigo-500/30">
-                            Broadcast
-                          </span>
-                          <span className="text-xs text-slate-500">
-                            {new Date(b.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                          </span>
-                        </div>
-                        <h4 className="font-bold text-white text-base">{b.title}</h4>
-                        <p className="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">{b.message}</p>
+                    <div key={b.id} className="card p-4 flex items-start gap-3">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs text-subtle mb-1">
+                          {new Date(b.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </p>
+                        <p className="font-semibold break-words">{b.title}</p>
+                        <p className="text-sm text-muted mt-0.5 whitespace-pre-wrap break-words">{b.message}</p>
                       </div>
-
-                      <button
-                        onClick={() => handleDeleteBroadcast(b.id)}
-                        title="Delete Broadcast"
-                        className="p-2 text-slate-500 hover:text-red-400 hover:bg-white/5 rounded-lg transition-colors"
-                      >
+                      <button onClick={() => handleDeleteBroadcast(b.id)} className="icon-btn hover:!text-danger" title="Delete" aria-label="Delete announcement">
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
@@ -448,113 +326,63 @@ const Admin: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 3: REFLECTIONS & AI INSIGHTS */}
           {activeTab === 'reflections' && (
-            <div className="space-y-8">
-              {/* Intelligence Section */}
-              <div className="glass p-6 sm:p-8 rounded-[2.5rem] border-white/10">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                  <div>
-                    <h3 className="text-xl sm:text-2xl font-bold mb-1">Mirror Intelligence</h3>
-                    <p className="text-slate-400 text-xs sm:text-sm">Filter and analyze collective peer reflections.</p>
-                  </div>
-                  
-                  <div className="flex flex-col sm:flex-row items-center gap-3">
-                    <select 
-                      value={selectedUser}
-                      onChange={(e) => setSelectedUser(e.target.value)}
-                      className="bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 w-full sm:w-48 text-white"
-                    >
-                      <option value="all" className="bg-slate-900">All Reflections</option>
-                      {users.map(u => (
-                        <option key={u.id} value={u.id} className="bg-slate-900">@{u.username}</option>
-                      ))}
-                    </select>
-                    
-                    <button 
-                      onClick={handleAnalyze}
-                      disabled={isAnalyzing || filteredMessages.length === 0}
-                      className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:opacity-90 disabled:opacity-50 text-white rounded-xl font-bold text-xs sm:text-sm shadow-lg transition-all flex items-center justify-center gap-2"
-                    >
-                      <Sparkles className="w-4 h-4" />
-                      {isAnalyzing ? "Processing..." : "Run AI Analysis"}
-                    </button>
-                  </div>
-                </div>
-
-                {aiSummary && (
-                  <div className="bg-indigo-500/10 border border-indigo-500/20 p-5 rounded-2xl animate-fade-in mb-6">
-                    <div className="flex items-center gap-2 mb-2">
-                      <Sparkles className="w-4 h-4 text-indigo-400" />
-                      <h4 className="font-bold text-indigo-300 text-sm">Gemini Insight Report</h4>
-                    </div>
-                    <p className="text-slate-200 text-sm leading-relaxed italic whitespace-pre-wrap">{aiSummary}</p>
-                    <button 
-                      onClick={() => setAiSummary(null)}
-                      className="mt-3 text-[10px] text-slate-500 hover:text-white font-bold uppercase tracking-widest"
-                    >
-                      Dismiss Report
-                    </button>
-                  </div>
-                )}
-
-                {/* Reflections Feed */}
-                <div className="space-y-4">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Recent Reflections Feed ({filteredMessages.length})
-                  </h4>
-
-                  {filteredMessages.length === 0 ? (
-                    <div className="p-12 border border-dashed border-white/10 rounded-2xl text-center">
-                      <p className="text-slate-500 italic text-sm">No reflections found for this criteria.</p>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {filteredMessages.map(msg => (
-                        <div key={msg.id} className="p-5 rounded-2xl glass border border-white/5 space-y-3">
-                          <div className="flex items-center justify-between text-xs text-slate-400">
-                            <span className="font-bold text-indigo-400">
-                              @{msg.recipientUsername || 'recipient'}
-                            </span>
-                            <span>{new Date(msg.createdAt).toLocaleDateString()}</span>
-                          </div>
-
-                          {msg.contentType === 'text' ? (
-                            <p className="text-sm text-slate-200 leading-relaxed italic">
-                              "{msg.content}"
-                            </p>
-                          ) : (
-                            <div className="space-y-2 py-1">
-                              <div className="flex items-center gap-1.5 text-xs text-indigo-300 font-bold">
-                                <Volume2 className="w-4 h-4" />
-                                Voice Reflection
-                              </div>
-                              <AudioPlayer src={msg.audioContent} />
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <select value={selectedUser} onChange={e => setSelectedUser(e.target.value)} className="field sm:max-w-xs">
+                  <option value="all">All users</option>
+                  {users.map(u => <option key={u.id} value={u.id}>@{u.username}</option>)}
+                </select>
+                <button onClick={handleAnalyze} disabled={isAnalyzing || filteredMessages.length === 0} className="btn btn-secondary">
+                  <Sparkles className="w-4 h-4" />
+                  {isAnalyzing ? 'Summarizing...' : 'Summarize'}
+                </button>
               </div>
+
+              {aiSummary && (
+                <div className="card p-4 animate-fade-in">
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-sm font-semibold flex items-center gap-2"><Sparkles className="w-4 h-4 text-accent" /> Summary</p>
+                    <button onClick={() => setAiSummary(null)} className="icon-btn -m-1.5" aria-label="Dismiss"><X className="w-4 h-4" /></button>
+                  </div>
+                  <p className="text-sm text-muted leading-relaxed whitespace-pre-wrap">{aiSummary}</p>
+                </div>
+              )}
+
+              {filteredMessages.length === 0 ? (
+                <div className="card p-10 text-center text-sm text-muted">No messages for this filter.</div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {filteredMessages.map(msg => (
+                    <div key={msg.id} className="card p-4 min-w-0">
+                      <div className="flex items-center justify-between gap-2 text-xs text-subtle mb-2">
+                        <span className="truncate">To @{msg.recipientUsername || 'user'}</span>
+                        <span className="shrink-0">{new Date(msg.createdAt).toLocaleDateString()}</span>
+                      </div>
+                      {msg.contentType === 'text' ? (
+                        <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">{msg.content}</p>
+                      ) : (
+                        <div className="space-y-2">
+                          <p className="text-xs text-muted flex items-center gap-1.5"><Mic className="w-3.5 h-3.5" /> Voice note</p>
+                          <AudioPlayer src={msg.audioContent} />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </>
       )}
-    </div>
+    </main>
   );
 };
 
-const StatCard: React.FC<{ title: string; value: number; icon: string; color: string }> = ({ title, value, icon, color }) => (
-  <div className="p-5 sm:p-6 rounded-[2rem] glass border-white/10 shadow-lg flex items-center justify-between relative overflow-hidden group">
-    <div>
-      <p className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-1">{title}</p>
-      <h3 className="text-2xl sm:text-3xl font-extrabold text-white">{value}</h3>
-    </div>
-    <div className="text-2xl sm:text-3xl p-3 rounded-2xl bg-white/5 border border-white/10 group-hover:scale-110 transition-transform">
-      {icon}
-    </div>
+const StatCard: React.FC<{ title: string; value: number }> = ({ title, value }) => (
+  <div className="bg-surface p-4 sm:p-5">
+    <p className="text-xs text-muted mb-1">{title}</p>
+    <p className="text-2xl sm:text-3xl font-display font-bold tabular-nums">{value.toLocaleString()}</p>
   </div>
 );
 

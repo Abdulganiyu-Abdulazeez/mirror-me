@@ -1,10 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import confetti from 'canvas-confetti';
+import { Mic, Type, Square, Trash2, Lock, Check, ArrowRight, AlertCircle } from 'lucide-react';
 import { api } from '../services/api';
-import { StorageService } from '../services/storage';
-import { FeedbackLink, User, Message } from '../types';
+import { FeedbackLink, User } from '../types';
 import AudioPlayer from '../components/AudioPlayer';
+import Avatar from '../components/Avatar';
+
+const MAX_CHARS = 500;
+const MAX_SECONDS = 30;
+
+const pickMimeType = (): string | undefined => {
+  if (typeof MediaRecorder === 'undefined') return undefined;
+  // Safari records mp4, Chrome/Firefox record webm.
+  return ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported(t));
+};
 
 const PublicSubmission: React.FC = () => {
   const { username, linkId, slug } = useParams<{ username?: string; linkId?: string; slug?: string }>();
@@ -13,8 +22,7 @@ const PublicSubmission: React.FC = () => {
   const [recipient, setRecipient] = useState<User | null>(null);
   const [content, setContent] = useState('');
   const [contentType, setContentType] = useState<'text' | 'audio'>('text');
-  
-  // Recording states
+
   const [isRecording, setIsRecording] = useState(false);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -24,332 +32,272 @@ const PublicSubmission: React.FC = () => {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
-    const fetchLinkData = async () => {
-      const targetParam = slug || linkId;
-      if (!targetParam) {
-        setLoading(false);
-        return;
-      }
+    const target = slug || linkId;
+    if (!target) {
+      setLoading(false);
+      return;
+    }
+    (async () => {
       try {
-        setLoading(true);
-        const { link: fetchedLink, recipient: fetchedRecipient } = await api.public.getLinkInfo(username || targetParam, linkId);
+        const { link: l, recipient: r } = await api.public.getLinkInfo(username || target, linkId);
         if (isMounted) {
-          setLink(fetchedLink);
-          setRecipient(fetchedRecipient);
+          setLink(l);
+          setRecipient(r);
         }
-      } catch (err) {
-        console.warn('Could not load mirror link via API, checking local storage:', err);
-        const allLinks = StorageService.getLinks();
-        const found = allLinks.find(l => l.id === targetParam || l.slug === targetParam);
-        if (found && isMounted) {
-          setLink(found);
-          const allUsers = StorageService.getUsers();
-          const u = allUsers.find(user => user.id === found.userId);
-          setRecipient(u || {
-            id: found.userId,
-            username: found.username || username || 'recipient',
-            email: '',
-            createdAt: Date.now()
-          });
-        }
+      } catch {
+        // handled by the "not found" state
       } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
+        if (isMounted) setLoading(false);
       }
-    };
-
-    fetchLinkData();
-    return () => {
-      isMounted = false;
-    };
+    })();
+    return () => { isMounted = false; };
   }, [username, linkId, slug]);
 
+  useEffect(() => () => {
+    if (timerRef.current) window.clearInterval(timerRef.current);
+  }, []);
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current?.state === 'recording') mediaRecorderRef.current.stop();
+    setIsRecording(false);
+    if (timerRef.current) window.clearInterval(timerRef.current);
+  };
+
   const startRecording = async () => {
+    setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
+      const mimeType = pickMimeType();
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
       const chunks: BlobPart[] = [];
-
-      mediaRecorder.ondataavailable = (e) => chunks.push(e.data);
-      mediaRecorder.onstop = () => {
-        const blob = new Blob(chunks, { type: 'audio/webm' });
+      recorder.ondataavailable = e => chunks.push(e.data);
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
         setAudioBlob(blob);
         setAudioUrl(URL.createObjectURL(blob));
-        stream.getTracks().forEach(track => track.stop());
+        stream.getTracks().forEach(t => t.stop());
       };
-
-      mediaRecorder.start();
+      recorder.start();
       setIsRecording(true);
       setRecordingTime(0);
       timerRef.current = window.setInterval(() => {
         setRecordingTime(prev => {
-          if (prev >= 29) { // 30 second limit
+          if (prev + 1 >= MAX_SECONDS) {
             stopRecording();
-            return 30;
+            return MAX_SECONDS;
           }
           return prev + 1;
         });
       }, 1000);
-    } catch (err) {
-      alert("Microphone access denied. Please allow microphone permissions.");
+    } catch {
+      setError('Microphone access was blocked. Allow it in your browser settings, or send a text message instead.');
     }
   };
 
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-      mediaRecorderRef.current.stop();
-    }
-    setIsRecording(false);
-    if (timerRef.current) clearInterval(timerRef.current);
+  const discardRecording = () => {
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    setAudioBlob(null);
+    setAudioUrl(null);
+    setRecordingTime(0);
   };
 
-  const blobToBase64 = (blob: Blob): Promise<string> => {
-    return new Promise((resolve, reject) => {
+  const blobToBase64 = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onloadend = () => resolve(reader.result as string);
       reader.onerror = reject;
       reader.readAsDataURL(blob);
     });
-  };
+
+  const canSend = contentType === 'text' ? content.trim().length > 0 : !!audioBlob;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!link || !recipient) return;
-    
+    if (!link || !recipient || !canSend || isSubmitting) return;
+    setError(null);
     setIsSubmitting(true);
-
     try {
       if (contentType === 'text') {
-        if (!content.trim()) {
-          setIsSubmitting(false);
-          return;
-        }
         await api.public.submitReflection(link.id, 'text', {
           content: content.trim(),
           recipientId: recipient.id,
           recipientUsername: recipient.username
         });
-      } else if (contentType === 'audio') {
-        if (!audioBlob) {
-          setIsSubmitting(false);
-          return;
-        }
-        const audioBase64 = await blobToBase64(audioBlob);
+      } else if (audioBlob) {
         await api.public.submitReflection(link.id, 'audio', {
           audioBlob,
-          audioBase64,
+          audioBase64: await blobToBase64(audioBlob),
           recipientId: recipient.id,
           recipientUsername: recipient.username
         });
       }
-
-      setIsSubmitting(false);
       setSubmitted(true);
-      confetti({
-        particleCount: 50,
-        spread: 60,
-        origin: { y: 0.6 }
-      });
-    } catch (err: any) {
-      console.error('Submission error:', err);
-      alert(err.message || 'Failed to submit reflection. Please try again.');
+      window.scrollTo({ top: 0 });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+    } finally {
       setIsSubmitting(false);
     }
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-12 h-12 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-slate-400 text-sm">Opening mirror...</p>
+      <div className="min-h-dvh flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
 
   if (!link || !recipient) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-6 text-center">
-        <h2 className="text-3xl font-bold mb-4">Mirror Not Found</h2>
-        <p className="text-slate-400 mb-8">This link might be broken or the mirror has been shattered.</p>
-        <Link to="/" className="text-indigo-400 font-bold hover:underline">Go to Home Page</Link>
+      <div className="min-h-dvh flex flex-col items-center justify-center px-6 text-center">
+        <h2 className="text-2xl font-bold mb-2">This link isn't working</h2>
+        <p className="text-muted mb-6 max-w-sm">It may have been deleted or switched off by its owner. Ask them for a fresh link.</p>
+        <Link to="/" className="btn btn-secondary">Go to MirrorMe</Link>
       </div>
     );
   }
 
   if (submitted) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-6 text-center animate-fade-in">
-        <div className="w-24 h-24 bg-green-500/20 rounded-full flex items-center justify-center mb-8 animate-bounce">
-          <svg className="w-12 h-12 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7" /></svg>
+      <main className="min-h-dvh flex items-center justify-center px-4 pt-20 pb-10">
+        <div className="w-full max-w-md text-center animate-fade-in">
+          <div className="w-14 h-14 rounded-full bg-success-soft text-success flex items-center justify-center mx-auto mb-5">
+            <Check className="w-7 h-7" />
+          </div>
+          <h2 className="text-2xl sm:text-3xl font-bold mb-2">Sent</h2>
+          <p className="text-muted mb-8">
+            @{recipient.username} got your {contentType === 'text' ? 'message' : 'voice note'}. They can't see who sent it.
+          </p>
+
+          <div className="flex flex-col gap-3">
+            <button
+              onClick={() => {
+                setSubmitted(false);
+                setContent('');
+                discardRecording();
+              }}
+              className="btn btn-secondary w-full"
+            >
+              Send another
+            </button>
+            <Link to="/register" className="btn btn-primary w-full">
+              Get your own link
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
         </div>
-        <h2 className="text-4xl font-extrabold mb-4">Mirror Updated!</h2>
-        <p className="text-xl text-slate-400 mb-12">Your {contentType === 'text' ? 'message' : 'voice note'} was sent anonymously to @{recipient.username}.</p>
-        
-        <div className="glass p-8 rounded-3xl max-w-md w-full space-y-6">
-          <h3 className="text-xl font-bold">Get your own mirror link?</h3>
-          <p className="text-slate-400 text-sm">See what people really think about you. It's free and anonymous.</p>
-          <Link 
-            to="/register" 
-            className="block w-full py-4 bg-indigo-600 hover:bg-indigo-500 rounded-2xl font-bold transition-all shadow-lg shadow-indigo-600/30"
-          >
-            Create My Account
-          </Link>
-          <button 
-            onClick={() => {
-              setSubmitted(false);
-              setContent('');
-              setAudioBlob(null);
-              setAudioUrl(null);
-            }}
-            className="text-sm text-slate-500 hover:text-white"
-          >
-            Send another reflection
-          </button>
-        </div>
-      </div>
+      </main>
     );
   }
 
+  const mm = Math.floor(recordingTime / 60);
+  const ss = (recordingTime % 60).toString().padStart(2, '0');
+
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center p-6 pt-24">
-      <div className="w-full max-w-xl space-y-8">
-        <div className="text-center">
-          <div className="w-20 h-20 rounded-full overflow-hidden bg-gradient-to-tr from-indigo-500 to-purple-500 mx-auto mb-6 flex items-center justify-center text-white text-3xl font-bold shadow-xl border-4 border-white/10">
-            {recipient.avatarUrl ? (
-              <img src={recipient.avatarUrl} alt={recipient.username} className="w-full h-full object-cover" />
-            ) : (
-              recipient.username[0]?.toUpperCase() || 'M'
-            )}
-          </div>
-          <h2 className="text-3xl font-extrabold mb-2">@{recipient.username}</h2>
-          <div className="inline-block px-4 py-1 rounded-full bg-white/5 border border-white/10 text-xs text-slate-400 uppercase tracking-widest font-bold">
-            {link.title}
+    <main className="min-h-dvh flex justify-center px-4 pt-20 pb-10 sm:pt-24">
+      <div className="w-full max-w-lg">
+        {/* Recipient */}
+        <div className="flex items-center gap-3 mb-5">
+          <Avatar user={recipient} size={48} />
+          <div className="min-w-0">
+            <p className="font-semibold truncate">@{recipient.username}</p>
+            <p className="text-sm text-muted truncate">{link.title}</p>
           </div>
         </div>
 
-        <div className="glass p-8 rounded-[2.5rem] border-white/10 shadow-2xl relative">
-          <div className="absolute top-0 right-0 -mr-12 -mt-12 w-48 h-48 bg-indigo-500/5 blur-[60px] rounded-full pointer-events-none" />
+        <form onSubmit={handleSubmit} className="card p-4 sm:p-6">
+          <h1 className="text-xl sm:text-2xl font-bold leading-snug mb-5 break-words">{link.prompt}</h1>
 
-          {/* Type Toggle */}
-          <div className="flex bg-white/5 p-1 rounded-2xl mb-6 relative z-10 border border-white/5">
-            <button 
-              onClick={() => setContentType('text')}
-              className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 ${contentType === 'text' ? 'bg-white/10 text-white shadow-lg' : 'text-slate-500 hover:text-slate-300'}`}
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
-              Text
+          <div className="segmented mb-4" role="group" aria-label="Message type">
+            <button type="button" aria-pressed={contentType === 'text'} onClick={() => setContentType('text')}>
+              <Type className="w-4 h-4" /> Text
             </button>
-            <button 
-              onClick={() => setContentType('audio')}
-              className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 ${contentType === 'audio' ? 'bg-white/10 text-white shadow-lg' : 'text-slate-500 hover:text-slate-300'}`}
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>
-              Voice Note
+            <button type="button" aria-pressed={contentType === 'audio'} onClick={() => setContentType('audio')}>
+              <Mic className="w-4 h-4" /> Voice note
             </button>
           </div>
 
-          <h3 className="text-xl font-bold mb-6 relative z-10 text-center italic text-slate-300">"{link.prompt}"</h3>
-          
-          <form onSubmit={handleSubmit} className="space-y-6 relative z-10">
-            {contentType === 'text' ? (
-              <div className="space-y-2">
-                <textarea 
-                  value={content}
-                  onChange={(e) => setContent(e.target.value)}
-                  maxLength={500}
-                  placeholder="Type something honest..."
-                  className="w-full h-48 bg-white/5 border border-white/10 rounded-2xl p-6 text-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all resize-none shadow-inner text-white"
-                  required
-                  disabled={isSubmitting}
-                />
-                <div className="text-right text-[11px] font-mono text-slate-400">
-                  {content.length} / 500 characters
+          {contentType === 'text' ? (
+            <div>
+              <textarea
+                value={content}
+                onChange={e => setContent(e.target.value.slice(0, MAX_CHARS))}
+                placeholder="Write something honest..."
+                rows={6}
+                className="field resize-none leading-relaxed"
+                disabled={isSubmitting}
+                autoFocus
+              />
+              <div className={`mt-1.5 text-right text-xs tabular-nums ${content.length > MAX_CHARS - 50 ? 'text-warm' : 'text-subtle'}`}>
+                {content.length}/{MAX_CHARS}
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-line-strong bg-ink min-h-[176px] flex flex-col items-center justify-center p-5">
+              {audioUrl ? (
+                <div className="w-full space-y-3">
+                  <AudioPlayer src={audioUrl} />
+                  <button type="button" onClick={discardRecording} className="btn btn-ghost btn-sm mx-auto flex">
+                    <Trash2 className="w-4 h-4" /> Record again
+                  </button>
                 </div>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center h-48 bg-white/5 border border-white/10 rounded-2xl p-6 border-dashed">
-                {!audioUrl ? (
-                  <>
-                    {isRecording ? (
-                      <div className="flex flex-col items-center space-y-4">
-                        <div className="w-16 h-16 bg-red-500 rounded-full flex items-center justify-center animate-pulse shadow-lg shadow-red-500/50">
-                          <div className="w-6 h-6 bg-white rounded-sm" />
-                        </div>
-                        <div className="text-xl font-mono font-bold text-red-500">00:{recordingTime.toString().padStart(2, '0')}</div>
-                        <button 
-                          type="button"
-                          onClick={stopRecording}
-                          className="px-6 py-2 bg-white/10 rounded-full text-sm font-bold hover:bg-white/20 transition-all"
-                        >
-                          Stop Recording
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-center space-y-4">
-                        <button 
-                          type="button"
-                          onClick={startRecording}
-                          className="w-16 h-16 bg-indigo-600 rounded-full flex items-center justify-center hover:bg-indigo-500 transition-all shadow-lg shadow-indigo-600/30 group"
-                        >
-                          <svg className="w-8 h-8 text-white group-hover:scale-110 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>
-                        </button>
-                        <p className="text-slate-400 text-sm font-medium">Click to record (max 30s)</p>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="flex flex-col items-center space-y-4 w-full px-2">
-                    <AudioPlayer src={audioUrl} />
-                    <button 
-                      type="button"
-                      onClick={() => {
-                        setAudioBlob(null);
-                        setAudioUrl(null);
-                      }}
-                      className="text-xs text-slate-400 hover:text-red-400 font-bold transition-colors underline"
-                    >
-                      Delete and re-record
-                    </button>
+              ) : isRecording ? (
+                <div className="flex flex-col items-center gap-3">
+                  <p className="font-mono text-2xl tabular-nums text-danger">{mm}:{ss}</p>
+                  <div className="w-40 h-1 rounded-full bg-line overflow-hidden">
+                    <div className="h-full bg-danger transition-all" style={{ width: `${(recordingTime / MAX_SECONDS) * 100}%` }} />
                   </div>
-                )}
-              </div>
-            )}
-            
-            <button 
-              type="submit"
-              disabled={isSubmitting || (contentType === 'text' && !content.trim()) || (contentType === 'audio' && !audioBlob)}
-              className="w-full py-4 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-2xl font-bold text-lg shadow-xl shadow-indigo-600/30 transition-all active:scale-95 flex items-center justify-center gap-3"
-            >
-              {isSubmitting ? (
-                <>
-                  <svg className="animate-spin h-5 w-5 text-white" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                  Mirroring...
-                </>
+                  <button type="button" onClick={stopRecording} className="btn btn-secondary mt-1">
+                    <Square className="w-4 h-4 fill-current text-danger" /> Stop
+                  </button>
+                </div>
               ) : (
-                <>
-                  Send Anonymous Reflection
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>
-                </>
+                <div className="flex flex-col items-center gap-3 text-center">
+                  <button
+                    type="button"
+                    onClick={startRecording}
+                    className="w-16 h-16 rounded-full bg-accent-strong hover:bg-[#6a70f5] text-white flex items-center justify-center transition-colors"
+                    aria-label="Start recording"
+                  >
+                    <Mic className="w-7 h-7" />
+                  </button>
+                  <p className="text-sm text-muted">Tap to record, up to {MAX_SECONDS} seconds</p>
+                </div>
               )}
-            </button>
-          </form>
-          
-          <p className="text-center text-[10px] text-slate-500 mt-6 uppercase tracking-widest font-bold">
-            🔒 Anonymous encryption active
-          </p>
-        </div>
+            </div>
+          )}
 
-        <p className="text-center text-slate-500 text-sm">
-          Keep it real. Keep it kind. <br />
-          <span className="text-xs opacity-60">All messages are stored securely and privately.</span>
-        </p>
+          {error && (
+            <div className="mt-4 flex gap-2 p-3 rounded-xl bg-danger-soft text-danger text-sm">
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <button type="submit" disabled={!canSend || isSubmitting || isRecording} className="btn btn-primary w-full mt-4 h-12">
+            {isSubmitting ? (
+              <>
+                <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                Sending...
+              </>
+            ) : (
+              <>Send anonymously</>
+            )}
+          </button>
+
+          <p className="mt-4 flex items-center justify-center gap-1.5 text-xs text-subtle text-center">
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            No account needed. Your name is never shared.
+          </p>
+        </form>
       </div>
-    </div>
+    </main>
   );
 };
 
