@@ -1,115 +1,53 @@
-
 import React from 'react';
+import { Link } from 'react-router-dom';
 
-const Workflow: React.FC = () => {
-  return (
-    <div className="max-w-4xl mx-auto px-6 pt-28 pb-12">
-      <header className="text-center mb-16">
-        <h2 className="text-4xl md:text-5xl font-extrabold mb-4">Inside MirrorMe</h2>
-        <p className="text-xl text-slate-400 italic">"Architecture of reflection, logic of anonymity."</p>
-      </header>
+const STEPS = [
+  { title: 'Create a link', desc: 'Sign up and make a link with a question. You can have as many links as you want, each with its own question.' },
+  { title: 'Share it', desc: 'Copy the link or use Share to post it on WhatsApp, Instagram, Snapchat or anywhere else.' },
+  { title: 'People reply anonymously', desc: 'Anyone who opens the link can send a text or a voice note of up to 30 seconds. They do not need an account.' },
+  { title: 'Read it in your inbox', desc: 'Messages appear in your inbox within seconds. Download any of them as an image, or save voice notes as audio files.' }
+];
 
-      <section className="space-y-12">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-12 items-center">
+const FAQ = [
+  { q: 'Do people need an account to send me a message?', a: 'No. Anyone with your link can send a message right away, no sign-up or login.' },
+  { q: 'Can I see who sent a message?', a: "No. MirrorMe doesn't store names or accounts for senders, so messages stay anonymous." },
+  { q: 'Can I stop receiving messages on a link?', a: 'Yes. Delete the link from your inbox and it stops working immediately.' }
+];
+
+const Workflow: React.FC = () => (
+  <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-24 sm:pt-28 pb-16">
+    <h1 className="text-3xl sm:text-4xl font-bold mb-3">How it works</h1>
+    <p className="text-muted text-lg mb-10">Four steps, about a minute to set up.</p>
+
+    <ol className="space-y-3">
+      {STEPS.map((s, i) => (
+        <li key={s.title} className="card p-4 sm:p-5 flex gap-4">
+          <span className="w-8 h-8 rounded-lg bg-accent-soft text-accent font-semibold text-sm flex items-center justify-center shrink-0">{i + 1}</span>
           <div>
-            <h3 className="text-2xl font-bold mb-4 flex items-center gap-2">
-              <span className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-sm">1</span>
-              The User Journey
-            </h3>
-            <ul className="space-y-4 text-slate-300">
-              <li className="flex gap-3">
-                <span className="text-indigo-500 font-bold">Registration:</span>
-                Users create a secure profile via the SPA auth module.
-              </li>
-              <li className="flex gap-3">
-                <span className="text-indigo-500 font-bold">Link Generation:</span>
-                Unique UUID-based links are generated for specific "Anonymous Prompts".
-              </li>
-              <li className="flex gap-3">
-                <span className="text-indigo-500 font-bold">Interaction:</span>
-                Friends (the public) submit reflections via text or encrypted voice streams.
-              </li>
-              <li className="flex gap-3">
-                <span className="text-indigo-500 font-bold">Visualization:</span>
-                The owner views feedback on a glass-themed dashboard.
-              </li>
-            </ul>
+            <h3 className="font-semibold mb-1 font-sans tracking-normal">{s.title}</h3>
+            <p className="text-sm text-muted leading-relaxed">{s.desc}</p>
           </div>
-          <div className="glass p-8 rounded-3xl border-indigo-500/20 relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 blur-[40px] rounded-full" />
-            <div className="space-y-4 relative z-10 font-mono text-xs text-indigo-400">
-              <div>// Workflow Diagram</div>
-              <div className="pl-4 border-l border-white/10">
-                [Account] -&gt; [Generate Link] <br/>
-                &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;|<br/>
-                &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Public Link]<br/>
-                &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;|<br/>
-                &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Text/Voice Payload]<br/>
-                &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;|<br/>
-                &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[LocalStorage Store]<br/>
-                &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;|<br/>
-                &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[Gemini AI Analysis]
-              </div>
-            </div>
-          </div>
-        </div>
+        </li>
+      ))}
+    </ol>
 
-        <div className="pt-12 border-t border-white/10">
-          <h3 className="text-2xl font-bold mb-8 flex items-center gap-2">
-            <span className="w-8 h-8 rounded-lg bg-purple-600 flex items-center justify-center text-sm">2</span>
-            Technical Architecture
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            <TechBlock 
-              title="Frontend" 
-              desc="Built with React 19 and TypeScript. Utilizing a declarative component architecture for speed and safety." 
-              icon="⚛️"
-            />
-            <TechBlock 
-              title="Persistence" 
-              desc="Browser-side LocalStorage simulates a relational database for user, message, and link entities." 
-              icon="💾"
-            />
-            <TechBlock 
-              title="Intelligence" 
-              desc="Google Gemini 3 Flash API powers the 'Mirror Analysis' to extract sentiment and themes from raw text." 
-              icon="🧠"
-            />
-            <TechBlock 
-              title="Audio Engine" 
-              desc="MediaRecorder API captures raw streams, encoded as WebM and stored as Base64 strings." 
-              icon="🎙️"
-            />
-            <TechBlock 
-              title="Design System" 
-              desc="Tailwind CSS provides a Glassmorphism aesthetic with high contrast and smooth transitions." 
-              icon="🎨"
-            />
-            <TechBlock 
-              title="Routing" 
-              desc="React Router handles protected (Dashboard, Admin) and public dynamic paths (Submission links)." 
-              icon="🛣️"
-            />
-          </div>
-        </div>
-      </section>
-
-      <footer className="mt-20 p-8 glass rounded-3xl text-center border-white/5">
-        <h4 className="font-bold text-lg mb-2">MirrorMe Summary</h4>
-        <p className="text-slate-400 text-sm max-w-2xl mx-auto">
-          MirrorMe is a social psychology experiment in digital form. It bridges the gap between public perception and personal identity by allowing uninhibited communication, verified by AI analysis to ensure insights are actionable and supportive.
-        </p>
-      </footer>
+    <h2 className="text-xl font-bold mt-14 mb-4">Questions</h2>
+    <div className="card divide-y divide-line">
+      {FAQ.map(f => (
+        <details key={f.q} className="group p-4 sm:p-5">
+          <summary className="cursor-pointer font-medium list-none flex justify-between gap-4">
+            {f.q}
+            <span className="text-subtle group-open:rotate-45 transition-transform">+</span>
+          </summary>
+          <p className="text-sm text-muted mt-2 leading-relaxed">{f.a}</p>
+        </details>
+      ))}
     </div>
-  );
-};
 
-const TechBlock = ({ title, desc, icon }: { title: string, desc: string, icon: string }) => (
-  <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/5 hover:bg-white/[0.05] transition-colors">
-    <div className="text-2xl mb-3">{icon}</div>
-    <h4 className="font-bold text-slate-100 mb-2">{title}</h4>
-    <p className="text-slate-400 text-xs leading-relaxed">{desc}</p>
-  </div>
+    <div className="mt-12">
+      <Link to="/register" className="btn btn-primary h-12 px-6">Create your link</Link>
+    </div>
+  </main>
 );
 
 export default Workflow;

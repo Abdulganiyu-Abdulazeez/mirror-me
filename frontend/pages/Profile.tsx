@@ -1,18 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import confetti from 'canvas-confetti';
-import { 
-  User as UserIcon, 
-  Camera, 
-  Check, 
-  X, 
-  AlertCircle, 
-  ArrowLeft, 
-  Trash2, 
-  ShieldCheck, 
-  Sparkles,
-  Loader2
-} from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Camera, Check, X, AlertCircle, ArrowLeft, Trash2, Loader2 } from 'lucide-react';
 import { User } from '../types';
 import { api } from '../services/api';
 
@@ -22,7 +10,6 @@ interface ProfileProps {
 }
 
 const Profile: React.FC<ProfileProps> = ({ user, setUser }) => {
-  const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [username, setUsername] = useState(user.username);
@@ -166,12 +153,6 @@ const Profile: React.FC<ProfileProps> = ({ user, setUser }) => {
       setIsSaving(false);
       setSaveSuccess(true);
 
-      confetti({
-        particleCount: 50,
-        spread: 60,
-        origin: { y: 0.6 }
-      });
-
       setTimeout(() => setSaveSuccess(false), 4000);
     } catch (err: any) {
       setIsSaving(false);
@@ -179,226 +160,111 @@ const Profile: React.FC<ProfileProps> = ({ user, setUser }) => {
     }
   };
 
+  const statusColor =
+    usernameStatus === 'available' ? 'text-success' : usernameStatus === 'taken' ? 'text-danger' : 'text-subtle';
+
   return (
-    <div className="max-w-3xl mx-auto px-6 pt-28 pb-16">
-      {/* Top Breadcrumb */}
-      <div className="flex items-center justify-between mb-8">
-        <Link 
-          to="/dashboard" 
-          className="inline-flex items-center gap-2 text-sm font-semibold text-slate-400 hover:text-white transition-colors group"
-        >
-          <ArrowLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
-          Back to Dashboard
-        </Link>
-        <span className="text-xs uppercase tracking-widest font-bold text-slate-500">Account Settings</span>
-      </div>
+    <main className="max-w-xl mx-auto px-4 sm:px-6 pt-20 sm:pt-24 pb-16">
+      <Link to="/dashboard" className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg mb-6">
+        <ArrowLeft className="w-4 h-4" /> Inbox
+      </Link>
 
-      <header className="mb-10">
-        <h2 className="text-3xl sm:text-4xl font-extrabold mb-2">My Profile</h2>
-        <p className="text-slate-400 text-sm">
-          Personalize your handle and avatar across MirrorMe. Friends will see your avatar and handle on your mirror links.
-        </p>
-      </header>
+      <h1 className="text-2xl sm:text-3xl font-bold mb-1">Profile</h1>
+      <p className="text-muted mb-8">People see your photo and username when they open your link.</p>
 
-      {/* Notifications */}
       {saveSuccess && (
-        <div className="mb-6 p-4 rounded-2xl bg-green-500/10 border border-green-500/30 text-green-400 text-sm font-semibold flex items-center gap-3 animate-fade-in shadow-lg shadow-green-500/5">
-          <Check className="w-5 h-5 text-green-400 shrink-0" />
-          <span>Profile updated successfully! Your mirror links and handle are updated.</span>
+        <div className="mb-5 p-3 rounded-xl bg-success-soft text-success text-sm flex items-center gap-2 animate-fade-in">
+          <Check className="w-4 h-4 shrink-0" /> Saved. Your links now show these details.
         </div>
       )}
-
       {errorMessage && (
-        <div className="mb-6 p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-400 text-sm font-semibold flex items-center gap-3 animate-fade-in shadow-lg shadow-red-500/5">
-          <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />
-          <span>{errorMessage}</span>
+        <div className="mb-5 p-3 rounded-xl bg-danger-soft text-danger text-sm flex items-center gap-2 animate-fade-in">
+          <AlertCircle className="w-4 h-4 shrink-0" /> {errorMessage}
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-8">
-        {/* Profile Picture Card */}
-        <div className="glass p-6 sm:p-8 rounded-[2rem] border-white/10 space-y-6">
-          <h3 className="text-lg font-bold text-white flex items-center gap-2">
-            <Camera className="w-5 h-5 text-indigo-400" />
-            Profile Picture
-          </h3>
-
-          <div className="flex flex-col sm:flex-row items-center gap-6">
-            {/* Avatar Circle */}
-            <div className="relative group">
-              <div className="w-28 h-28 rounded-full overflow-hidden bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-xl border-4 border-white/10 ring-4 ring-indigo-500/20">
-                {avatarPreview ? (
-                  <img 
-                    src={avatarPreview} 
-                    alt={user.username} 
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <span className="text-white text-4xl font-extrabold uppercase">
-                    {username[0] || user.username[0] || 'U'}
-                  </span>
-                )}
-              </div>
-
-              {/* Overlay button */}
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="absolute inset-0 rounded-full bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white text-xs font-bold gap-1 cursor-pointer"
-              >
-                <Camera className="w-5 h-5" />
-                Change
-              </button>
-            </div>
-
-            <input 
-              ref={fileInputRef}
-              type="file" 
-              accept="image/png,image/jpeg,image/webp,image/gif" 
-              className="hidden" 
-              onChange={handleFileChange}
-            />
-
-            {/* Actions & Advice */}
-            <div className="space-y-3 text-center sm:text-left flex-1">
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm shadow-md transition-all active:scale-95"
-                >
-                  Upload New Photo
-                </button>
-                {avatarPreview && (
-                  <button
-                    type="button"
-                    onClick={handleRemoveAvatar}
-                    className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-red-500/10 border border-white/10 hover:border-red-500/30 text-slate-300 hover:text-red-400 font-semibold text-sm transition-all flex items-center gap-1.5"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    Remove
-                  </button>
-                )}
-              </div>
-              <p className="text-xs text-slate-400">
-                Supports JPG, PNG, or WebP. Max file size: 5MB.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Username & Identity Card */}
-        <div className="glass p-6 sm:p-8 rounded-[2rem] border-white/10 space-y-6">
-          <h3 className="text-lg font-bold text-white flex items-center gap-2">
-            <UserIcon className="w-5 h-5 text-purple-400" />
-            Identity & Username
-          </h3>
-
-          <div className="space-y-5">
-            {/* Username Input with Live Availability Check */}
-            <div>
-              <label className="block text-sm font-semibold text-slate-300 mb-2">
-                Mirror Handle (Username)
-              </label>
-              <div className="relative">
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-bold select-none text-base">
-                  @
-                </span>
-                <input 
-                  type="text" 
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
-                  placeholder="your_handle"
-                  maxLength={25}
-                  className="w-full bg-white/5 border border-white/10 rounded-2xl pl-9 pr-12 py-3.5 text-white font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-inner"
-                  required
-                />
-                <div className="absolute right-4 top-1/2 -translate-y-1/2 flex items-center">
-                  {isCheckingUsername ? (
-                    <Loader2 className="w-5 h-5 text-indigo-400 animate-spin" />
-                  ) : usernameStatus === 'available' ? (
-                    <Check className="w-5 h-5 text-green-400" />
-                  ) : usernameStatus === 'taken' ? (
-                    <X className="w-5 h-5 text-red-400" />
-                  ) : null}
-                </div>
-              </div>
-
-              {/* Status Message */}
-              <div className="mt-2 text-xs flex items-center gap-1.5">
-                {usernameStatus === 'available' ? (
-                  <span className="text-green-400 font-medium">✓ {usernameMessage}</span>
-                ) : usernameStatus === 'taken' ? (
-                  <span className="text-red-400 font-medium">✗ {usernameMessage}</span>
-                ) : usernameStatus === 'current' ? (
-                  <span className="text-slate-400">{usernameMessage}</span>
-                ) : (
-                  <span className="text-slate-400">{usernameMessage}</span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-500 mt-1">
-                Your public mirror link will be: <span className="font-mono text-indigo-400">/#/u/{username || 'username'}/...</span>
-              </p>
-            </div>
-
-            {/* Email Address (Read-Only) */}
-            <div>
-              <label className="block text-sm font-semibold text-slate-300 mb-2">
-                Registered Email
-              </label>
-              <div className="flex items-center justify-between bg-white/[0.02] border border-white/10 rounded-2xl px-4 py-3.5 text-slate-400 text-sm">
-                <span>{user.email || 'No email attached'}</span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-bold">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  Primary
-                </span>
-              </div>
-            </div>
-
-            {/* Account Role */}
-            <div>
-              <label className="block text-sm font-semibold text-slate-300 mb-2">
-                Account Status
-              </label>
-              <div className="flex items-center gap-2">
-                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                  user.role === 'admin' 
-                    ? 'bg-purple-500/20 border border-purple-500/30 text-purple-300' 
-                    : 'bg-indigo-500/20 border border-indigo-500/30 text-indigo-300'
-                }`}>
-                  <Sparkles className="w-3 h-3" />
-                  {user.role === 'admin' ? 'Administrator' : 'Standard Member'}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Form Actions */}
-        <div className="flex items-center justify-end gap-4 pt-2">
-          <Link
-            to="/dashboard"
-            className="px-6 py-3.5 rounded-2xl border border-white/10 bg-white/5 hover:bg-white/10 text-slate-300 font-bold text-sm transition-all"
+      <form onSubmit={handleSave} className="card divide-y divide-line">
+        {/* Photo */}
+        <div className="p-4 sm:p-6 flex items-center gap-4 sm:gap-5">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="relative w-20 h-20 rounded-full overflow-hidden bg-accent-soft shrink-0 group"
+            aria-label="Change photo"
           >
-            Cancel
-          </Link>
+            {avatarPreview ? (
+              <img src={avatarPreview} alt="" className="w-full h-full object-cover" />
+            ) : (
+              <span className="w-full h-full flex items-center justify-center text-3xl font-semibold text-accent uppercase">
+                {username[0] || user.username[0] || 'U'}
+              </span>
+            )}
+            <span className="absolute inset-x-0 bottom-0 h-7 bg-black/60 flex items-center justify-center">
+              <Camera className="w-4 h-4 text-white" />
+            </span>
+          </button>
+          <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={handleFileChange} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => fileInputRef.current?.click()} className="btn btn-secondary btn-sm">Upload photo</button>
+              {avatarPreview && (
+                <button type="button" onClick={handleRemoveAvatar} className="btn btn-ghost btn-sm">
+                  <Trash2 className="w-4 h-4" /> Remove
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-subtle mt-2">JPG, PNG or WebP, up to 5MB.</p>
+          </div>
+        </div>
+
+        {/* Username */}
+        <div className="p-4 sm:p-6">
+          <label className="label" htmlFor="profile-username">Username</label>
+          <div className="relative">
+            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-subtle select-none">@</span>
+            <input
+              id="profile-username"
+              type="text"
+              value={username}
+              onChange={e => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+              maxLength={25}
+              autoCapitalize="none"
+              className="field pl-8 pr-10"
+              required
+            />
+            <span className="absolute right-3 top-1/2 -translate-y-1/2">
+              {isCheckingUsername ? (
+                <Loader2 className="w-4 h-4 text-muted animate-spin" />
+              ) : usernameStatus === 'available' ? (
+                <Check className="w-4 h-4 text-success" />
+              ) : usernameStatus === 'taken' ? (
+                <X className="w-4 h-4 text-danger" />
+              ) : null}
+            </span>
+          </div>
+          <p className={`text-xs mt-1.5 ${statusColor}`}>{usernameMessage}</p>
+        </div>
+
+        {/* Account */}
+        <div className="p-4 sm:p-6 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+          <span className="text-muted">Email</span>
+          <span className="truncate text-right sm:text-left">{user.email || 'Not set'}</span>
+          <span className="text-muted">Account</span>
+          <span className="text-right sm:text-left">{user.role === 'admin' ? 'Administrator' : 'Member'}</span>
+        </div>
+
+        <div className="p-4 sm:p-6 flex gap-2 sm:justify-end">
+          <Link to="/dashboard" className="btn btn-secondary flex-1 sm:flex-none">Cancel</Link>
           <button
             type="submit"
             disabled={isSaving || isCheckingUsername || usernameStatus === 'taken' || usernameStatus === 'invalid'}
-            className="px-8 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-sm shadow-xl shadow-indigo-600/30 transition-all flex items-center gap-2 active:scale-95"
+            className="btn btn-primary flex-1 sm:flex-none"
           >
-            {isSaving ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Saving Changes...
-              </>
-            ) : (
-              'Save Changes'
-            )}
+            {isSaving ? <><Loader2 className="w-4 h-4 animate-spin" /> Saving...</> : 'Save changes'}
           </button>
         </div>
       </form>
-    </div>
+    </main>
   );
 };
 

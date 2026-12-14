@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect } from 'react';
 import { HashRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { User } from './types';
@@ -14,7 +13,7 @@ import Admin from './pages/Admin';
 import Workflow from './pages/Workflow';
 import Profile from './pages/Profile';
 
-import { api } from './services/api';
+import { api, ensureFreshToken } from './services/api';
 
 const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
@@ -22,15 +21,14 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const handleAuthInit = async () => {
-      // Check for Supabase OAuth hash fragment: #access_token=...
+      // Supabase OAuth redirect: #access_token=...&refresh_token=...
       const fullHash = window.location.hash || '';
       if (fullHash.includes('access_token=')) {
-        // Find index of access_token=
         const tokenPart = fullHash.substring(fullHash.indexOf('access_token='));
         const params = new URLSearchParams(tokenPart);
         const token = params.get('access_token');
         if (token) {
-          const oauthUser = await api.auth.handleOAuthToken(token);
+          const oauthUser = await api.auth.handleOAuthToken(token, params.get('refresh_token'));
           if (oauthUser) {
             setUser(oauthUser);
             if (window.history.replaceState) {
@@ -45,6 +43,7 @@ const App: React.FC = () => {
 
       const savedUser = StorageService.getCurrentUser();
       if (savedUser) {
+        await ensureFreshToken();
         setUser(savedUser);
       }
       setLoading(false);
@@ -53,41 +52,43 @@ const App: React.FC = () => {
     handleAuthInit();
   }, []);
 
+  // Keep the session alive so signed-in owners keep receiving new reviews.
+  useEffect(() => {
+    if (!user) return;
+    const id = window.setInterval(() => { ensureFreshToken(); }, 5 * 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [user]);
+
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center">
-        <div className="w-12 h-12 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-dvh bg-ink flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
 
+  const home = user ? (user.role === 'admin' ? '/admin' : '/dashboard') : '/';
+
   return (
     <Router>
-      <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-indigo-500/30">
-        {/* Background Gradients */}
-        <div className="fixed inset-0 overflow-hidden pointer-events-none -z-10">
-          <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-indigo-600/10 blur-[120px] rounded-full" />
-          <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-purple-600/10 blur-[120px] rounded-full" />
-        </div>
-
+      <div className="min-h-dvh bg-ink text-fg">
         <Navbar user={user} setUser={setUser} />
-        
+
         <Routes>
-          <Route path="/" element={user ? <Navigate to={user.role === 'admin' ? "/admin" : "/dashboard"} replace /> : <Home />} />
+          <Route path="/" element={user ? <Navigate to={home} replace /> : <Home />} />
           <Route path="/workflow" element={<Workflow />} />
-          <Route path="/login" element={!user ? <Auth mode="login" setUser={setUser} /> : <Navigate to={user.role === 'admin' ? "/admin" : "/dashboard"} replace />} />
-          <Route path="/register" element={!user ? <Auth mode="register" setUser={setUser} /> : <Navigate to={user.role === 'admin' ? "/admin" : "/dashboard"} replace />} />
+          <Route path="/login" element={!user ? <Auth mode="login" setUser={setUser} /> : <Navigate to={home} replace />} />
+          <Route path="/register" element={!user ? <Auth mode="register" setUser={setUser} /> : <Navigate to={home} replace />} />
           <Route path="/dashboard" element={user ? <Dashboard user={user} /> : <Navigate to="/login" replace />} />
           <Route path="/profile" element={user ? <Profile user={user} setUser={setUser} /> : <Navigate to="/login" replace />} />
-          <Route path="/admin" element={user?.role === 'admin' ? <Admin /> : <Navigate to={user ? "/dashboard" : "/login"} replace />} />
-          <Route path="/admin/workspace" element={user?.role === 'admin' ? <Admin /> : <Navigate to={user ? "/dashboard" : "/login"} replace />} />
-          
-          {/* Public Routes - Accessible to anyone at all */}
+          <Route path="/admin" element={user?.role === 'admin' ? <Admin /> : <Navigate to={user ? '/dashboard' : '/login'} replace />} />
+          <Route path="/admin/workspace" element={user?.role === 'admin' ? <Admin /> : <Navigate to={user ? '/dashboard' : '/login'} replace />} />
+
+          {/* Public routes: anyone can open these and send a review, no account needed */}
           <Route path="/u/:username/:linkId" element={<PublicSubmission />} />
           <Route path="/u/:slug" element={<PublicSubmission />} />
-          
-          {/* Fallback */}
-          <Route path="*" element={<Navigate to={user ? (user.role === 'admin' ? "/admin" : "/dashboard") : "/"} replace />} />
+
+          <Route path="*" element={<Navigate to={home} replace />} />
         </Routes>
       </div>
     </Router>

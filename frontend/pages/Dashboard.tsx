@@ -1,80 +1,132 @@
-import React, { useState, useEffect } from 'react';
-import confetti from 'canvas-confetti';
-import { 
-  Sparkles, 
-  Copy, 
-  Check, 
-  Plus, 
-  Trash2, 
-  Share2, 
-  Wand2, 
-  MessageSquare, 
-  Mic, 
-  ExternalLink 
-} from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Copy, Check, Plus, Trash2, Wand2, Mic, ExternalLink, Download, Share2, Sparkles, RefreshCw, X, Megaphone, Inbox, Link2 } from 'lucide-react';
 import { User, FeedbackLink, Message, Broadcast } from '../types';
 import { api } from '../services/api';
-import { StorageService } from '../services/storage';
 import { aiService } from '../services/gemini';
 import StoryCardModal from '../components/StoryCardModal';
 import AudioPlayer from '../components/AudioPlayer';
+
+const POLL_MS = 15000;
+const LINK_TYPES = ['general', 'advice', 'confession', 'first-impression'] as const;
+
+const timeAgo = (ts: number) => {
+  const s = Math.max(1, Math.floor((Date.now() - ts) / 1000));
+  if (s < 60) return 'just now';
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  if (d < 7) return `${d}d ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+};
 
 const Dashboard: React.FC<{ user: User }> = ({ user }) => {
   const [links, setLinks] = useState<FeedbackLink[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
+  const [dismissed, setDismissed] = useState<string[]>(() => JSON.parse(localStorage.getItem('mm_dismissed_broadcasts') || '[]'));
   const [selectedLinkId, setSelectedLinkId] = useState<string>('all');
-  
-  // Link creation modal state
+  const [mobileTab, setMobileTab] = useState<'inbox' | 'links'>('inbox');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // "New" tracking: anything newer than the last time the owner looked.
+  const seenKey = `mm_last_seen_${user.id}`;
+  const [lastSeen] = useState<number>(() => Number(localStorage.getItem(seenKey) || 0));
+  useEffect(() => {
+    const mark = () => localStorage.setItem(seenKey, String(Date.now()));
+    window.addEventListener('beforeunload', mark);
+    return () => { mark(); window.removeEventListener('beforeunload', mark); };
+  }, [seenKey]);
+
   const [isCreatingLink, setIsCreatingLink] = useState(false);
   const [newLinkTitle, setNewLinkTitle] = useState('');
   const [newLinkPrompt, setNewLinkPrompt] = useState('');
   const [newLinkType, setNewLinkType] = useState<FeedbackLink['type']>('general');
   const [suggestedPrompts, setSuggestedPrompts] = useState<string[]>([]);
   const [isGeneratingPrompts, setIsGeneratingPrompts] = useState(false);
+  const [creating, setCreating] = useState(false);
 
-  // AI Analysis state
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
-  // Story card modal state
-  const [storyModalOpen, setStoryModalOpen] = useState(false);
-  const [selectedMessageForStory, setSelectedMessageForStory] = useState<Message | null>(null);
+  const [downloadMsg, setDownloadMsg] = useState<Message | null>(null);
+
+  const messageIds = useRef<Set<string>>(new Set());
+  const loadedOnce = useRef(false);
+  const closeDownload = useCallback(() => setDownloadMsg(null), []);
+
+  const showToast = (t: string) => {
+    setToast(t);
+    window.setTimeout(() => setToast(null), 2500);
+  };
+
+  const loadMessages = useCallback(async (silent = true) => {
+    if (!silent) setRefreshing(true);
+    try {
+      const fetched = await api.messages.getMessages(user.id);
+      const fresh = fetched.filter(m => !messageIds.current.has(m.id));
+      if (loadedOnce.current && fresh.length > 0) {
+        showToast(fresh.length === 1 ? 'New message received' : `${fresh.length} new messages`);
+      }
+      messageIds.current = new Set(fetched.map(m => m.id));
+      loadedOnce.current = true;
+      setMessages(fetched);
+    } catch (err) {
+      console.warn('Message refresh failed:', err);
+    } finally {
+      if (!silent) setRefreshing(false);
+    }
+  }, [user.id]);
 
   useEffect(() => {
     let isMounted = true;
-    const loadDashboardData = async () => {
+    (async () => {
       try {
-        const [fetchedLinks, fetchedMessages, fetchedBroadcasts] = await Promise.all([
+        const [fetchedLinks, fetchedBroadcasts] = await Promise.all([
           api.links.getLinks(user.id),
-          api.messages.getMessages(user.id),
-          api.broadcasts.getActive()
+          api.broadcasts.getActive().catch(() => [])
         ]);
         if (isMounted) {
           setLinks(fetchedLinks);
-          setMessages(fetchedMessages);
           setBroadcasts(fetchedBroadcasts);
         }
-      } catch (err) {
-        console.warn('Dashboard live fetch error, fallback to storage:', err);
-        if (isMounted) {
-          setLinks(StorageService.getLinksForUser(user.id));
-          setMessages(StorageService.getMessagesForUser(user.id));
-        }
+        await loadMessages();
+      } finally {
+        if (isMounted) setLoading(false);
       }
-    };
-
-    loadDashboardData();
+    })();
     return () => { isMounted = false; };
-  }, [user.id]);
+  }, [user.id, loadMessages]);
+
+  // Live inbox: poll while visible and refresh as soon as the tab comes back.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadMessages();
+    }, POLL_MS);
+    const onVisible = () => document.visibilityState === 'visible' && loadMessages();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [loadMessages]);
+
+  const shareUrlFor = (id: string) =>
+    `${window.location.origin}${window.location.pathname.replace(/\/$/, '')}/#/u/${user.username}/${id}`;
 
   const handleCreateLink = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCreating(true);
     try {
       const created = await api.links.createLink(
-        newLinkTitle || 'Untitled Mirror',
-        newLinkPrompt || "Tell me something you've been meaning to say...",
+        newLinkTitle.trim() || 'Untitled link',
+        newLinkPrompt.trim() || "Tell me something you've been meaning to say",
         newLinkType
       );
       setLinks(prev => [created, ...prev.filter(l => l.id !== created.id)]);
@@ -82,390 +134,307 @@ const Dashboard: React.FC<{ user: User }> = ({ user }) => {
       setNewLinkPrompt('');
       setSuggestedPrompts([]);
       setIsCreatingLink(false);
-
-      confetti({
-        particleCount: 40,
-        spread: 60,
-        origin: { y: 0.6 }
-      });
-    } catch (err: any) {
-      alert(err.message || 'Failed to create mirror link');
+      setMobileTab('links');
+      showToast('Link created');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to create link');
+    } finally {
+      setCreating(false);
     }
   };
 
-  const handleCopy = (id: string) => {
-    const baseUrl = `${window.location.origin}${window.location.pathname.replace(/\/$/, '')}`;
-    const url = `${baseUrl}/#/u/${user.username}/${id}`;
-    navigator.clipboard.writeText(url);
-    setCopiedId(id);
-
-    confetti({
-      particleCount: 25,
-      spread: 45,
-      origin: { y: 0.7 }
-    });
-
-    setTimeout(() => setCopiedId(null), 2000);
+  const handleCopy = async (id: string) => {
+    try {
+      await navigator.clipboard.writeText(shareUrlFor(id));
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      window.prompt('Copy your link:', shareUrlFor(id));
+    }
   };
 
-  const handleDeleteLink = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!window.confirm('Are you sure you want to delete this mirror link?')) return;
+  const handleShareLink = async (link: FeedbackLink) => {
+    const url = shareUrlFor(link.id);
+    if (navigator.share) {
+      try { await navigator.share({ title: link.title, text: link.prompt, url }); } catch { /* cancelled */ }
+    } else {
+      handleCopy(link.id);
+    }
+  };
+
+  const handleDeleteLink = async (id: string) => {
+    if (!window.confirm('Delete this link? People with it will no longer be able to send messages.')) return;
     try {
       await api.links.deleteLink(id);
       setLinks(prev => prev.filter(l => l.id !== id));
       if (selectedLinkId === id) setSelectedLinkId('all');
-    } catch (err: any) {
-      alert(err.message || 'Failed to delete link');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to delete link');
     }
   };
 
   const handleDeleteMessage = async (id: string) => {
-    if (!window.confirm('Delete this reflection?')) return;
+    if (!window.confirm('Delete this message? This cannot be undone.')) return;
     try {
       await api.messages.deleteMessage(id);
+      messageIds.current.delete(id);
       setMessages(prev => prev.filter(m => m.id !== id));
-    } catch (err: any) {
-      alert(err.message || 'Failed to delete message');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to delete message');
     }
   };
 
   const handleSuggestPrompts = async () => {
     setIsGeneratingPrompts(true);
     try {
-      const topic = newLinkType || 'friendship and honest opinions';
-      const prompts = await aiService.generatePrompts(topic);
-      setSuggestedPrompts(prompts);
+      setSuggestedPrompts(await aiService.generatePrompts(newLinkType || 'honest opinions'));
     } catch {
       setSuggestedPrompts([
         "What's one thing you've never said to my face?",
-        "What's my biggest strength and biggest flaw?",
-        "If you could give me one piece of life advice, what would it be?",
-        "What was your honest first impression of me?"
+        "What's my biggest strength and my biggest flaw?",
+        'What was your honest first impression of me?'
       ]);
     } finally {
       setIsGeneratingPrompts(false);
     }
   };
 
+  const filteredMessages = selectedLinkId === 'all' ? messages : messages.filter(m => m.linkId === selectedLinkId);
+  const selectedLink = links.find(l => l.id === selectedLinkId);
+  const newCount = messages.filter(m => m.createdAt > lastSeen).length;
+
   const handleAnalyze = async () => {
-    if (filteredMessages.length === 0) return;
-    setIsAnalyzing(true);
     const textMessages = filteredMessages.filter(m => m.contentType === 'text');
-    const summary = await aiService.analyzeMessages(textMessages);
-    setAiSummary(summary);
+    if (textMessages.length === 0) return;
+    setIsAnalyzing(true);
+    setAiSummary(await aiService.analyzeMessages(textMessages));
     setIsAnalyzing(false);
   };
 
-  const filteredMessages = selectedLinkId === 'all'
-    ? messages
-    : messages.filter(m => m.linkId === selectedLinkId);
-
-  const openStoryModal = (msg: Message) => {
-    setSelectedMessageForStory(msg);
-    setStoryModalOpen(true);
+  const visibleBroadcasts = broadcasts.filter(b => !dismissed.includes(b.id));
+  const dismissBroadcast = (id: string) => {
+    const next = [...dismissed, id];
+    setDismissed(next);
+    localStorage.setItem('mm_dismissed_broadcasts', JSON.stringify(next));
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-6 pt-28 pb-16">
-      {/* Header */}
-      <header className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-12">
-        <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-bold mb-3">
-            <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
-            Dashboard Live
-          </div>
-          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-            How they see you, <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 via-purple-400 to-pink-400">@{user.username}</span> 👋
-          </h2>
-          <p className="text-slate-400 text-sm mt-1">Share your mirror links, receive honest reflections, and export to social stories.</p>
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-20 sm:pt-24 pb-16">
+      <header className="flex items-end justify-between gap-4 mb-6">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-bold truncate">Hi, {user.username}</h1>
+          <p className="text-sm text-muted mt-1">
+            {messages.length} {messages.length === 1 ? 'message' : 'messages'}
+            {newCount > 0 && <span className="text-warm"> · {newCount} new</span>}
+          </p>
         </div>
-
-        <button 
-          onClick={() => {
-            setIsCreatingLink(true);
-            setSuggestedPrompts([]);
-          }}
-          className="px-6 py-3.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:opacity-95 text-white rounded-2xl font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-xl shadow-indigo-600/25 active:scale-95"
+        <button
+          onClick={() => { setIsCreatingLink(true); setSuggestedPrompts([]); }}
+          className="btn btn-primary shrink-0"
         >
-          <Plus className="w-5 h-5" />
-          Create New Mirror
+          <Plus className="w-4 h-4" />
+          <span className="hidden sm:inline">New link</span>
+          <span className="sm:hidden">New</span>
         </button>
       </header>
 
-      {/* Broadcast Announcements Banner */}
-      {broadcasts.length > 0 && (
-        <div className="mb-8 space-y-3">
-          {broadcasts.map(b => (
-            <div 
-              key={b.id}
-              className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-indigo-950/70 via-purple-950/60 to-pink-950/70 border border-indigo-500/30 flex items-start gap-3 shadow-lg relative overflow-hidden"
-            >
-              <div className="w-8 h-8 rounded-xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center shrink-0 text-base mt-0.5">
-                📢
-              </div>
+      {visibleBroadcasts.length > 0 && (
+        <div className="space-y-2 mb-6">
+          {visibleBroadcasts.map(b => (
+            <div key={b.id} className="flex gap-3 p-3 sm:p-4 rounded-xl bg-warm-soft border border-warm/20">
+              <Megaphone className="w-4 h-4 text-warm shrink-0 mt-0.5" />
               <div className="flex-1 min-w-0">
-                <h4 className="font-bold text-white text-sm tracking-wide">{b.title}</h4>
-                <p className="text-slate-300 text-xs sm:text-sm mt-0.5 leading-relaxed">{b.message}</p>
+                <p className="font-semibold text-sm">{b.title}</p>
+                <p className="text-sm text-muted mt-0.5 break-words">{b.message}</p>
               </div>
-              <span className="text-[10px] text-slate-400 shrink-0 font-medium">
-                {new Date(b.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-              </span>
+              <button onClick={() => dismissBroadcast(b.id)} className="icon-btn -m-1.5" aria-label="Dismiss">
+                <X className="w-4 h-4" />
+              </button>
             </div>
           ))}
         </div>
       )}
 
-      {/* Main Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Left Column: Active Links */}
-        <div className="lg:col-span-1 space-y-6">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold uppercase tracking-widest text-slate-400 flex items-center gap-2">
-              Active Mirrors ({links.length})
-            </h3>
-            {links.length > 0 && selectedLinkId !== 'all' && (
-              <button 
-                onClick={() => setSelectedLinkId('all')}
-                className="text-[11px] text-indigo-400 hover:text-indigo-300 font-bold transition-colors"
-              >
-                Show All
-              </button>
-            )}
+      {/* Mobile tabs */}
+      <div className="segmented lg:hidden mb-5">
+        <button aria-pressed={mobileTab === 'inbox'} onClick={() => setMobileTab('inbox')}>
+          <Inbox className="w-4 h-4" /> Inbox
+        </button>
+        <button aria-pressed={mobileTab === 'links'} onClick={() => setMobileTab('links')}>
+          <Link2 className="w-4 h-4" /> Links ({links.length})
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-6 lg:gap-8 items-start">
+        {/* Links */}
+        <aside className={`${mobileTab === 'links' ? 'block' : 'hidden'} lg:block lg:sticky lg:top-20 space-y-3`}>
+          <div className="hidden lg:flex items-center justify-between h-9">
+            <h2 className="text-sm font-semibold text-muted font-sans tracking-normal">Your links</h2>
           </div>
 
-          {links.length === 0 ? (
-            <div className="p-8 rounded-3xl border border-dashed border-white/10 text-center glass space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center mx-auto text-xl">
-                🪞
-              </div>
-              <p className="text-slate-400 text-sm">You haven't created any mirror links yet.</p>
-              <button 
-                onClick={() => setIsCreatingLink(true)}
-                className="text-indigo-400 text-sm font-bold hover:text-indigo-300 inline-flex items-center gap-1"
-              >
-                Create your first mirror →
+          {loading ? (
+            <div className="card h-32 animate-pulse" />
+          ) : links.length === 0 ? (
+            <div className="card p-6 text-center">
+              <p className="text-sm text-muted mb-4">Create a link, share it, and people can message you anonymously. They don't need an account.</p>
+              <button onClick={() => setIsCreatingLink(true)} className="btn btn-secondary btn-sm">
+                <Plus className="w-4 h-4" /> Create your first link
               </button>
             </div>
           ) : (
-            <div className="space-y-4">
-              {links.map(link => {
-                const linkMsgCount = messages.filter(m => m.linkId === link.id).length;
-                const isSelected = selectedLinkId === link.id;
-
-                return (
-                  <div 
-                    key={link.id} 
-                    onClick={() => setSelectedLinkId(isSelected ? 'all' : link.id)}
-                    className={`p-5 rounded-3xl glass transition-all cursor-pointer relative group border ${
-                      isSelected ? 'border-indigo-500 bg-indigo-500/10' : 'hover:border-white/20'
-                    }`}
+            links.map(link => {
+              const count = messages.filter(m => m.linkId === link.id).length;
+              const isSelected = selectedLinkId === link.id;
+              return (
+                <div key={link.id} className={`card p-4 transition-colors ${isSelected ? 'border-accent' : ''}`}>
+                  <button
+                    onClick={() => {
+                      setSelectedLinkId(isSelected ? 'all' : link.id);
+                      setMobileTab('inbox');
+                    }}
+                    className="block w-full text-left"
                   >
-                    <div className="flex items-start justify-between gap-3 mb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[9px] font-bold uppercase tracking-wider text-indigo-300 border border-white/10">
-                          {link.type || 'general'}
-                        </span>
-                        <span className="text-[10px] text-slate-400 font-medium">
-                          {linkMsgCount} {linkMsgCount === 1 ? 'reflection' : 'reflections'}
-                        </span>
-                      </div>
-                      <button
-                        onClick={(e) => handleDeleteLink(link.id, e)}
-                        title="Delete Mirror"
-                        className="opacity-0 group-hover:opacity-100 p-1 rounded-lg text-slate-500 hover:text-red-400 hover:bg-white/5 transition-all"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <span className="chip capitalize">{(link.type || 'general').replace('-', ' ')}</span>
+                      <span className="text-xs text-subtle">{count} {count === 1 ? 'message' : 'messages'}</span>
                     </div>
+                    <p className="font-semibold break-words">{link.title}</p>
+                    <p className="text-sm text-muted mt-0.5 line-clamp-2 break-words">{link.prompt}</p>
+                  </button>
 
-                    <h4 className="font-bold text-base mb-1 text-white group-hover:text-indigo-300 transition-colors">
-                      {link.title}
-                    </h4>
-                    <p className="text-xs text-slate-400 mb-4 line-clamp-2 italic">
-                      "{link.prompt}"
-                    </p>
-
-                    <button 
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCopy(link.id);
-                      }}
-                      className={`w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all ${
-                        copiedId === link.id 
-                          ? 'bg-green-500/20 text-green-400 border border-green-500/50' 
-                          : 'bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200'
-                      }`}
-                    >
-                      {copiedId === link.id ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-green-400" />
-                          Link Copied!
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5 text-slate-400" />
-                          Copy Share Link
-                        </>
-                      )}
+                  <div className="flex items-center gap-1.5 mt-3 pt-3 border-t border-line">
+                    <button onClick={() => handleCopy(link.id)} className="btn btn-secondary btn-sm flex-1">
+                      {copiedId === link.id ? <Check className="w-4 h-4 text-success" /> : <Copy className="w-4 h-4" />}
+                      {copiedId === link.id ? 'Copied' : 'Copy link'}
+                    </button>
+                    <button onClick={() => handleShareLink(link)} className="icon-btn" title="Share" aria-label="Share link">
+                      <Share2 className="w-4 h-4" />
+                    </button>
+                    <a href={shareUrlFor(link.id)} target="_blank" rel="noreferrer" className="icon-btn" title="Open as a visitor" aria-label="Open link">
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                    <button onClick={() => handleDeleteLink(link.id)} className="icon-btn hover:!text-danger" title="Delete link" aria-label="Delete link">
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
-                );
-              })}
-            </div>
+                </div>
+              );
+            })
           )}
-        </div>
+        </aside>
 
-        {/* Right Column: Reflections Feed & AI Analysis */}
-        <div className="lg:col-span-2 space-y-8">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h3 className="text-xs font-bold uppercase tracking-widest text-slate-400 flex items-center gap-2">
-                Recent Reflections {selectedLinkId !== 'all' && '(Filtered)'}
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Showing {filteredMessages.length} of {messages.length} total messages
-              </p>
+        {/* Inbox */}
+        <section className={`${mobileTab === 'inbox' ? 'block' : 'hidden'} lg:block min-w-0`}>
+          <div className="flex items-center justify-between gap-3 mb-3 min-h-9">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-sm font-semibold text-muted font-sans tracking-normal shrink-0">Inbox</h2>
+              {selectedLink && (
+                <button onClick={() => setSelectedLinkId('all')} className="chip max-w-[180px] hover:text-fg">
+                  <span className="truncate">{selectedLink.title}</span>
+                  <X className="w-3 h-3 shrink-0" />
+                </button>
+              )}
             </div>
-
-            {filteredMessages.length > 0 && (
-              <button 
-                onClick={handleAnalyze}
-                disabled={isAnalyzing}
-                className="text-xs font-bold bg-gradient-to-r from-purple-500 via-pink-500 to-indigo-500 px-4 py-2.5 rounded-xl hover:opacity-90 disabled:opacity-50 transition-all flex items-center justify-center gap-2 text-white shadow-lg shadow-purple-500/20 active:scale-95"
-              >
-                {isAnalyzing ? (
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                ) : (
+            <div className="flex items-center gap-1 shrink-0">
+              {filteredMessages.some(m => m.contentType === 'text') && (
+                <button onClick={handleAnalyze} disabled={isAnalyzing} className="btn btn-ghost btn-sm">
                   <Sparkles className="w-4 h-4" />
-                )}
-                Analyze Vibe with Gemini
+                  <span className="hidden sm:inline">{isAnalyzing ? 'Summarizing...' : 'Summarize'}</span>
+                </button>
+              )}
+              <button onClick={() => loadMessages(false)} className="icon-btn" title="Refresh" aria-label="Refresh inbox">
+                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
               </button>
-            )}
+            </div>
           </div>
 
-          {/* AI Summary Banner */}
           {aiSummary && (
-            <div className="p-6 rounded-3xl bg-gradient-to-br from-indigo-950/60 via-purple-950/40 to-slate-900 border border-purple-500/30 animate-fade-in relative overflow-hidden shadow-2xl">
-              <div className="flex items-center justify-between gap-3 mb-4">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-purple-500/20 border border-purple-500/30 flex items-center justify-center">
-                    <Sparkles className="w-4 h-4 text-purple-300" />
-                  </div>
-                  <h4 className="font-extrabold text-white text-base">Gemini Mirror Analysis</h4>
-                </div>
-                <button 
-                  onClick={() => setAiSummary(null)} 
-                  className="text-[10px] text-slate-400 hover:text-white uppercase tracking-widest font-bold px-2 py-1 rounded-lg bg-white/5"
-                >
-                  Dismiss
-                </button>
+            <div className="card p-4 mb-4 animate-fade-in">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-sm font-semibold flex items-center gap-2"><Sparkles className="w-4 h-4 text-accent" /> Summary</p>
+                <button onClick={() => setAiSummary(null)} className="icon-btn -m-1.5" aria-label="Dismiss summary"><X className="w-4 h-4" /></button>
               </div>
-              <p className="text-slate-200 leading-relaxed italic text-sm md:text-base whitespace-pre-wrap">
-                "{aiSummary}"
-              </p>
+              <p className="text-sm text-muted leading-relaxed whitespace-pre-wrap">{aiSummary}</p>
             </div>
           )}
 
-          {/* Messages Feed */}
-          {filteredMessages.length === 0 ? (
-            <div className="p-16 rounded-[2.5rem] border border-white/5 bg-white/[0.02] text-center glass space-y-4">
-              <div className="w-16 h-16 bg-white/5 rounded-3xl flex items-center justify-center mx-auto text-2xl">
-                💬
-              </div>
-              <h4 className="text-xl font-bold text-white">No reflections yet!</h4>
-              <p className="text-slate-400 max-w-sm mx-auto text-sm">
-                Share your mirror link with friends on Instagram, WhatsApp, or Snapchat to receive anonymous feedback.
+          {loading ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {[0, 1, 2, 3].map(i => <div key={i} className="card h-36 animate-pulse" />)}
+            </div>
+          ) : filteredMessages.length === 0 ? (
+            <div className="card p-8 sm:p-12 text-center">
+              <Inbox className="w-8 h-8 text-subtle mx-auto mb-3" />
+              <p className="font-semibold mb-1">No messages yet</p>
+              <p className="text-sm text-muted max-w-xs mx-auto">
+                Share a link on WhatsApp, Instagram or Snapchat. New messages show up here automatically.
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <div className="grid gap-3 sm:grid-cols-2">
               {filteredMessages.map(msg => {
                 const msgLink = links.find(l => l.id === msg.linkId);
-
+                const isNew = msg.createdAt > lastSeen;
                 return (
-                  <div 
-                    key={msg.id} 
-                    className="p-6 rounded-3xl glass hover:border-white/20 transition-all border border-white/5 flex flex-col justify-between group shadow-lg"
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-indigo-400 font-bold uppercase tracking-wider line-clamp-1">
-                          {msgLink?.title || 'Anonymous Prompt'}
-                        </span>
-                        <button
-                          onClick={() => handleDeleteMessage(msg.id)}
-                          title="Delete message"
-                          className="opacity-0 group-hover:opacity-100 p-1 text-slate-500 hover:text-red-400 transition-opacity"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                  <article key={msg.id} className={`card p-4 flex flex-col min-w-0 ${isNew ? 'border-warm/40' : ''}`}>
+                    <div className="flex items-center gap-2 mb-2.5 text-xs text-subtle min-w-0">
+                      {isNew && <span className="w-1.5 h-1.5 rounded-full bg-warm shrink-0" aria-label="New" />}
+                      <span className="truncate">{msgLink?.title || 'Message'}</span>
+                      <span className="shrink-0">· {timeAgo(msg.createdAt)}</span>
+                    </div>
 
+                    <div className="flex-1">
                       {msg.contentType === 'text' ? (
-                        <p className="text-base sm:text-lg leading-relaxed text-slate-100 font-medium whitespace-pre-wrap break-words">
-                          "{msg.content}"
-                        </p>
+                        <p className="leading-relaxed whitespace-pre-wrap break-words">{msg.content}</p>
                       ) : (
-                        <div className="space-y-3 py-1">
-                          <div className="flex items-center gap-2 text-indigo-400 font-bold text-xs uppercase tracking-wide">
-                            <Mic className="w-4 h-4" />
-                            Voice Reflection
-                          </div>
+                        <div className="space-y-2">
+                          <p className="text-sm text-muted flex items-center gap-1.5"><Mic className="w-4 h-4" /> Voice note</p>
                           <AudioPlayer src={msg.audioContent} />
                         </div>
                       )}
                     </div>
 
-                    <div className="mt-6 pt-4 border-t border-white/5 flex items-center justify-between gap-2">
-                      <span className="text-[10px] text-slate-400 font-medium">
-                        {new Date(msg.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                      </span>
-
-                      {/* Export to Story Button */}
-                      <button
-                        onClick={() => openStoryModal(msg)}
-                        className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-pink-500/10 via-purple-500/10 to-indigo-500/10 hover:from-pink-500/25 hover:to-indigo-500/25 border border-purple-500/30 text-purple-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 shadow-sm"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-pink-400" />
-                        Share to Story
+                    <div className="flex items-center justify-end gap-1 mt-3 pt-3 border-t border-line">
+                      <button onClick={() => setDownloadMsg(msg)} className="btn btn-ghost btn-sm">
+                        <Download className="w-4 h-4" /> Download
+                      </button>
+                      <button onClick={() => handleDeleteMessage(msg.id)} className="icon-btn hover:!text-danger" title="Delete" aria-label="Delete message">
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
-                  </div>
+                  </article>
                 );
               })}
             </div>
           )}
-        </div>
+        </section>
       </div>
 
-      {/* Modal for Creating Link */}
+      {/* Create link sheet */}
       {isCreatingLink && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
-          <div 
-            className="fixed inset-0 bg-slate-950/85 backdrop-blur-md" 
-            onClick={() => setIsCreatingLink(false)} 
-          />
-          <div className="relative glass p-6 sm:p-8 rounded-[2.5rem] max-w-lg w-full animate-scale-up border border-white/10 shadow-2xl my-auto">
-            <h3 className="text-2xl font-bold mb-1 text-white">Create a New Mirror</h3>
-            <p className="text-slate-400 mb-6 text-xs sm:text-sm">Friends will see this title and prompt before submitting reflections.</p>
+        <div className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center sm:p-6">
+          <div className="absolute inset-0 bg-black/70" onClick={() => setIsCreatingLink(false)} />
+          <form
+            onSubmit={handleCreateLink}
+            className="relative w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto bg-surface border border-line rounded-t-2xl sm:rounded-2xl animate-fade-in"
+          >
+            <header className="sticky top-0 bg-surface flex items-center justify-between px-4 sm:px-6 h-14 border-b border-line">
+              <h3 className="font-semibold font-sans tracking-normal">New link</h3>
+              <button type="button" onClick={() => setIsCreatingLink(false)} className="icon-btn" aria-label="Close"><X className="w-5 h-5" /></button>
+            </header>
 
-            <form onSubmit={handleCreateLink} className="space-y-5">
-              {/* Category Selector */}
+            <div className="p-4 sm:p-6 space-y-5">
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-2">
-                  Mirror Type / Category
-                </label>
+                <span className="label">Type</span>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {(['general', 'advice', 'confession', 'first-impression'] as const).map(type => (
+                  {LINK_TYPES.map(type => (
                     <button
                       key={type}
                       type="button"
                       onClick={() => setNewLinkType(type)}
-                      className={`py-2 px-2.5 rounded-xl text-xs font-bold capitalize transition-all border ${
-                        newLinkType === type 
-                          ? 'border-indigo-500 bg-indigo-500/20 text-white' 
-                          : 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                      aria-pressed={newLinkType === type}
+                      className={`h-10 rounded-lg border text-sm font-medium capitalize transition-colors ${
+                        newLinkType === type ? 'border-accent bg-accent-soft text-fg' : 'border-line text-muted hover:text-fg'
                       }`}
                     >
                       {type.replace('-', ' ')}
@@ -474,94 +443,54 @@ const Dashboard: React.FC<{ user: User }> = ({ user }) => {
                 </div>
               </div>
 
-              {/* Title */}
               <div>
-                <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
-                  Mirror Title
-                </label>
-                <input 
-                  type="text" 
-                  value={newLinkTitle}
-                  onChange={(e) => setNewLinkTitle(e.target.value)}
-                  placeholder="e.g. Honestly thinking about me..."
-                  className="w-full bg-white/5 border border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm text-white"
-                  required
-                />
+                <label className="label" htmlFor="link-title">Title (only you see this)</label>
+                <input id="link-title" type="text" value={newLinkTitle} onChange={e => setNewLinkTitle(e.target.value)} placeholder="e.g. Class of 2026" className="field" required maxLength={60} />
               </div>
 
-              {/* Prompt */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400">
-                    Friend Prompt
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleSuggestPrompts}
-                    disabled={isGeneratingPrompts}
-                    className="text-xs text-indigo-400 hover:text-indigo-300 font-bold flex items-center gap-1 transition-colors disabled:opacity-50"
-                  >
+                  <label className="label !mb-0" htmlFor="link-prompt">Question people will answer</label>
+                  <button type="button" onClick={handleSuggestPrompts} disabled={isGeneratingPrompts} className="text-xs font-medium text-accent hover:underline flex items-center gap-1 disabled:opacity-50">
                     <Wand2 className="w-3.5 h-3.5" />
-                    {isGeneratingPrompts ? 'Generating...' : 'AI Suggestions'}
+                    {isGeneratingPrompts ? 'Thinking...' : 'Suggest'}
                   </button>
                 </div>
-                <textarea 
-                  value={newLinkPrompt}
-                  onChange={(e) => setNewLinkPrompt(e.target.value)}
-                  placeholder="e.g. What is one thing you've always wanted to tell me?"
-                  className="w-full bg-white/5 border border-white/10 rounded-2xl px-4 py-3 h-28 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm resize-none text-white"
-                  required
-                />
+                <textarea id="link-prompt" value={newLinkPrompt} onChange={e => setNewLinkPrompt(e.target.value)} placeholder="What's one thing you've always wanted to tell me?" rows={3} className="field resize-none" required maxLength={200} />
               </div>
 
-              {/* AI Suggested Prompts Chips */}
               {suggestedPrompts.length > 0 && (
-                <div className="space-y-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Click to use an AI suggestion:</span>
-                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                    {suggestedPrompts.map((p, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setNewLinkPrompt(p)}
-                        className="text-left text-xs bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/20 px-3 py-1.5 rounded-xl transition-all"
-                      >
-                        "{p}"
-                      </button>
-                    ))}
-                  </div>
+                <div className="space-y-1.5">
+                  {suggestedPrompts.map((p, idx) => (
+                    <button key={idx} type="button" onClick={() => setNewLinkPrompt(p)} className="block w-full text-left text-sm px-3 py-2 rounded-lg border border-line text-muted hover:text-fg hover:border-line-strong">
+                      {p}
+                    </button>
+                  ))}
                 </div>
               )}
+            </div>
 
-              {/* Actions */}
-              <div className="pt-2 flex gap-3">
-                <button 
-                  type="button"
-                  onClick={() => setIsCreatingLink(false)}
-                  className="flex-1 py-3.5 border border-white/10 rounded-2xl font-bold text-sm hover:bg-white/5 transition-all text-slate-300"
-                >
-                  Cancel
-                </button>
-                <button 
-                  type="submit"
-                  className="flex-1 py-3.5 bg-indigo-600 hover:bg-indigo-500 rounded-2xl font-bold text-sm transition-all shadow-lg shadow-indigo-600/30 text-white"
-                >
-                  Create Mirror
-                </button>
-              </div>
-            </form>
-          </div>
+            <footer className="sticky bottom-0 bg-surface flex gap-2 p-4 sm:px-6 border-t border-line">
+              <button type="button" onClick={() => setIsCreatingLink(false)} className="btn btn-secondary flex-1">Cancel</button>
+              <button type="submit" disabled={creating} className="btn btn-primary flex-1">{creating ? 'Creating...' : 'Create link'}</button>
+            </footer>
+          </form>
         </div>
       )}
 
-      {/* Instagram Story Card Generator Modal */}
       <StoryCardModal
-        isOpen={storyModalOpen}
-        onClose={() => setStoryModalOpen(false)}
-        message={selectedMessageForStory}
+        isOpen={!!downloadMsg}
+        onClose={closeDownload}
+        message={downloadMsg}
         user={user}
         links={links}
       />
+
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] px-4 py-2.5 rounded-xl bg-raised border border-line-strong text-sm font-medium shadow-lg animate-fade-in">
+          {toast}
+        </div>
+      )}
     </div>
   );
 };

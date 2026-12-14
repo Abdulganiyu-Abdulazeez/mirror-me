@@ -23,13 +23,75 @@ const setAuthToken = (token: string | null) => {
     localStorage.setItem('mirror_me_auth_token', token);
   } else {
     localStorage.removeItem('mirror_me_auth_token');
+    localStorage.removeItem('mirror_me_refresh_token');
   }
 };
+
+const setRefreshToken = (refreshToken: string | null | undefined) => {
+  if (refreshToken) localStorage.setItem('mirror_me_refresh_token', refreshToken);
+};
+
+/** Seconds until the stored JWT expires (negative when expired, null when unknown). */
+const tokenSecondsLeft = (token: string): number | null => {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload.exp === 'number' ? payload.exp - Date.now() / 1000 : null;
+  } catch {
+    return null;
+  }
+};
+
+let refreshInFlight: Promise<void> | null = null;
+
+/**
+ * Supabase access tokens expire after ~1 hour. Without refreshing, a signed-in
+ * owner's dashboard silently stops receiving new reviews. Call this before
+ * authenticated Supabase requests; it refreshes when the token is near expiry.
+ */
+export const ensureFreshToken = async (): Promise<void> => {
+  const token = getAuthToken();
+  const refreshToken = localStorage.getItem('mirror_me_refresh_token');
+  if (!token || !refreshToken) return;
+  const left = tokenSecondsLeft(token);
+  if (left !== null && left > 120) return;
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_ANON },
+        body: JSON.stringify({ refresh_token: refreshToken })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.access_token) {
+          localStorage.setItem('mirror_me_auth_token', data.access_token);
+          setRefreshToken(data.refresh_token);
+        }
+      }
+    } catch (err) {
+      console.warn('Token refresh failed:', err);
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+};
+
+const newId = (): string =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+        const r = (Math.random() * 16) | 0;
+        return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+      });
 
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   if (!API_BASE) {
     throw new Error('No custom backend configured; connecting directly to Supabase cloud.');
   }
+
+  await ensureFreshToken();
 
   const token = getAuthToken();
   const headers: Record<string, string> = {
@@ -99,6 +161,7 @@ export const api = {
             const data = await signupRes.json();
             const token = data.access_token || null;
             if (token) setAuthToken(token);
+            setRefreshToken(data.refresh_token);
 
             // Fetch profile for role
             let role: 'user' | 'admin' = cleanEmail === 'haypexdev@gmail.com' ? 'admin' : 'user';
@@ -223,6 +286,8 @@ export const api = {
             const data = await res.json();
             const token = data.access_token;
             setAuthToken(token);
+            setRefreshToken(data.refresh_token);
+            let avatarUrl: string | undefined;
 
             // Fetch profile for role & username
             let role: 'user' | 'admin' = emailToUse === 'haypexdev@gmail.com' ? 'admin' : 'user';
@@ -239,6 +304,7 @@ export const api = {
               if (pRows && pRows[0]) {
                 role = pRows[0].role || role;
                 finalUsername = pRows[0].username || finalUsername;
+                avatarUrl = pRows[0].avatar_url || undefined;
               }
             }
 
@@ -246,7 +312,7 @@ export const api = {
               id: data.user.id,
               username: finalUsername,
               email: data.user.email || emailToUse,
-              avatarUrl: pRows[0]?.avatar_url,
+              avatarUrl,
               role,
               createdAt: Date.now()
             };
@@ -293,6 +359,7 @@ export const api = {
       } catch {}
 
       // 2. Try Supabase direct
+      await ensureFreshToken();
       const token = getAuthToken();
       if (SUPABASE_URL && SUPABASE_ANON && token) {
         try {
@@ -306,6 +373,7 @@ export const api = {
             const suUser = await res.json();
             let role: 'user' | 'admin' = suUser.email === 'haypexdev@gmail.com' ? 'admin' : 'user';
             let uname = suUser.user_metadata?.username || suUser.email?.split('@')[0] || 'user';
+            let meAvatar: string | undefined;
 
             const profRes = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${suUser.id}&select=*`, {
               headers: {
@@ -318,6 +386,7 @@ export const api = {
               if (profs && profs[0]) {
                 role = profs[0].role || role;
                 uname = profs[0].username || uname;
+                meAvatar = profs[0].avatar_url || undefined;
               }
             }
 
@@ -325,7 +394,7 @@ export const api = {
               id: suUser.id,
               username: uname,
               email: suUser.email || '',
-              avatarUrl: profs[0]?.avatar_url,
+              avatarUrl: meAvatar,
               role,
               createdAt: Date.now()
             };
@@ -338,8 +407,9 @@ export const api = {
       return StorageService.getCurrentUser();
     },
 
-    handleOAuthToken: async (token: string): Promise<User | null> => {
+    handleOAuthToken: async (token: string, refreshToken?: string | null): Promise<User | null> => {
       setAuthToken(token);
+      setRefreshToken(refreshToken);
       try {
         const data = await request<{ user: User }>('/auth/me');
         StorageService.setCurrentUser(data.user);
@@ -434,6 +504,7 @@ export const api = {
       }
 
       // 2. Try Supabase direct
+      await ensureFreshToken();
       const token = getAuthToken();
       if (SUPABASE_URL && SUPABASE_ANON && userId) {
         try {
@@ -489,6 +560,7 @@ export const api = {
 
       // 2. Try Supabase direct
       const user = StorageService.getCurrentUser();
+      await ensureFreshToken();
       const token = getAuthToken();
       const linkId = Math.random().toString(36).substr(2, 9);
       if (SUPABASE_URL && SUPABASE_ANON && user) {
@@ -553,6 +625,7 @@ export const api = {
         await request(`/links/${id}`, { method: 'DELETE' });
       } catch {
         // 2. Try Supabase direct
+        await ensureFreshToken();
         const token = getAuthToken();
         if (SUPABASE_URL && SUPABASE_ANON) {
           try {
@@ -596,6 +669,7 @@ export const api = {
       }
 
       // 2. Try Supabase direct (with link-correlation and reviews table union)
+      await ensureFreshToken();
       const token = getAuthToken();
       if (SUPABASE_URL && SUPABASE_ANON && userId) {
         try {
@@ -621,6 +695,7 @@ export const api = {
           }
 
           const resultMap = new Map<string, Message>();
+          let anyQueryOk = false;
 
           // B. Query messages table (by recipient_id OR link_id)
           let msgUrl = `${SUPABASE_URL}/rest/v1/messages?order=created_at.desc&select=*`;
@@ -634,6 +709,7 @@ export const api = {
 
           const msgRes = await fetch(msgUrl, { headers: authHeaders });
           if (msgRes.ok) {
+            anyQueryOk = true;
             const mRows = await msgRes.json();
             if (Array.isArray(mRows)) {
               for (const m of mRows) {
@@ -660,6 +736,7 @@ export const api = {
                 headers: authHeaders
               });
               if (revRes.ok) {
+                anyQueryOk = true;
                 const rRows = await revRes.json();
                 if (Array.isArray(rRows)) {
                   for (const r of rRows) {
@@ -683,7 +760,7 @@ export const api = {
 
           // Sort descending by createdAt
           const combined = Array.from(resultMap.values()).sort((a, b) => b.createdAt - a.createdAt);
-          if (combined.length > 0) {
+          if (anyQueryOk || combined.length > 0) {
             return combined;
           }
         } catch (supErr) {
@@ -701,16 +778,17 @@ export const api = {
         await request(`/messages/${id}`, { method: 'DELETE' });
       } catch {
         // 2. Try Supabase direct
+        await ensureFreshToken();
         const token = getAuthToken();
         if (SUPABASE_URL && SUPABASE_ANON) {
           try {
-            await fetch(`${SUPABASE_URL}/rest/v1/messages?id=eq.${encodeURIComponent(id)}`, {
-              method: 'DELETE',
-              headers: {
-                'apikey': SUPABASE_ANON,
-                'Authorization': `Bearer ${token || SUPABASE_ANON}`
-              }
-            });
+            const headers = {
+              'apikey': SUPABASE_ANON,
+              'Authorization': `Bearer ${token || SUPABASE_ANON}`
+            };
+            await Promise.all(['messages', 'reviews'].map(table =>
+              fetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE', headers })
+            ));
           } catch {}
         }
       }
@@ -821,21 +899,7 @@ export const api = {
         }
       }
 
-      // 3. Fallback to localStorage
-      const allLinks = StorageService.getLinks();
-      const foundLink = allLinks.find(l => l.id === targetSlug || l.slug === targetSlug);
-      if (!foundLink) throw new Error('Mirror not found or link has expired');
-      const allUsers = StorageService.getUsers();
-      const foundUser = allUsers.find(u => u.id === foundLink.userId);
-      return {
-        link: foundLink,
-        recipient: foundUser || {
-          id: foundLink.userId,
-          username: foundLink.username || usernameOrSlug,
-          email: '',
-          createdAt: Date.now()
-        }
-      };
+      throw new Error('Mirror not found or link has expired');
     },
 
     // Accessible by anyone at all — no account and no sign-in required!
@@ -896,92 +960,81 @@ export const api = {
             }
           }
 
-          if (recId) {
-            let audioUrlToSave: string | null = null;
-            if (contentType === 'audio') {
-              if (payload.audioBlob) {
-                try {
-                  const audioFileName = `voice-${Date.now()}-${Math.random().toString(36).substring(2, 8)}.webm`;
-                  const uploadRes = await fetch(`${SUPABASE_URL}/storage/v1/object/voice-notes/${audioFileName}`, {
-                    method: 'POST',
-                    headers: {
-                      'apikey': SUPABASE_ANON,
-                      'Authorization': `Bearer ${SUPABASE_ANON}`,
-                      'Content-Type': 'audio/webm'
-                    },
-                    body: payload.audioBlob
-                  });
-                  if (uploadRes.ok) {
-                    audioUrlToSave = `${SUPABASE_URL}/storage/v1/object/public/voice-notes/${audioFileName}`;
-                  }
-                } catch (upErr) {
-                  console.warn('Voice storage upload error, falling back to base64:', upErr);
-                }
-              }
-              if (!audioUrlToSave && payload.audioBase64) {
-                audioUrlToSave = payload.audioBase64;
-              }
-            }
+          if (!recId) {
+            throw new Error('This link is no longer active.');
+          }
 
-            const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/messages`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'apikey': SUPABASE_ANON,
-                'Authorization': `Bearer ${SUPABASE_ANON}`,
-                'Prefer': 'return=minimal'
-              },
-              body: JSON.stringify({
-                link_id: linkId,
-                recipient_id: recId,
-                recipient_username: recUser || 'user',
-                content_type: contentType,
-                content: contentType === 'text' ? (payload.content || '') : null,
-                audio_url: audioUrlToSave
-              })
-            });
-
-            if (insertRes.ok) {
-              // Also insert into reviews table (Feature Specification)
+          let audioUrlToSave: string | null = null;
+          if (contentType === 'audio') {
+            if (payload.audioBlob) {
               try {
-                await fetch(`${SUPABASE_URL}/rest/v1/reviews`, {
+                const ext = payload.audioBlob.type.includes('mp4') ? 'm4a' : 'webm';
+                const audioFileName = `voice-${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${ext}`;
+                const uploadRes = await fetch(`${SUPABASE_URL}/storage/v1/object/voice-notes/${audioFileName}`, {
                   method: 'POST',
                   headers: {
-                    'Content-Type': 'application/json',
                     'apikey': SUPABASE_ANON,
                     'Authorization': `Bearer ${SUPABASE_ANON}`,
-                    'Prefer': 'return=minimal'
+                    'Content-Type': payload.audioBlob.type || 'audio/webm'
                   },
-                  body: JSON.stringify({
-                    link_id: linkId,
-                    type: contentType === 'audio' ? 'vn' : 'text',
-                    content: contentType === 'audio' ? (audioUrlToSave || '') : (payload.content || '')
-                  })
+                  body: payload.audioBlob
                 });
-              } catch {}
-              return;
-            } else {
-              console.warn('Supabase direct message submission rejected:', insertRes.status, await insertRes.text());
+                if (uploadRes.ok) {
+                  audioUrlToSave = `${SUPABASE_URL}/storage/v1/object/public/voice-notes/${audioFileName}`;
+                }
+              } catch (upErr) {
+                console.warn('Voice storage upload error, falling back to base64:', upErr);
+              }
             }
+            if (!audioUrlToSave && payload.audioBase64) {
+              audioUrlToSave = payload.audioBase64;
+            }
+            if (!audioUrlToSave) throw new Error('Could not upload your voice note. Please try again.');
           }
+
+          // Same id in both tables so the owner's inbox de-duplicates them.
+          const id = newId();
+          const anonHeaders = {
+            'Content-Type': 'application/json',
+            'apikey': SUPABASE_ANON,
+            'Authorization': `Bearer ${SUPABASE_ANON}`,
+            'Prefer': 'return=minimal'
+          };
+
+          const reviewRes = await fetch(`${SUPABASE_URL}/rest/v1/reviews`, {
+            method: 'POST',
+            headers: anonHeaders,
+            body: JSON.stringify({
+              id,
+              link_id: linkId,
+              type: contentType === 'audio' ? 'vn' : 'text',
+              content: contentType === 'audio' ? audioUrlToSave : (payload.content || '')
+            })
+          });
+
+          const messageRes = await fetch(`${SUPABASE_URL}/rest/v1/messages`, {
+            method: 'POST',
+            headers: anonHeaders,
+            body: JSON.stringify({
+              id,
+              link_id: linkId,
+              recipient_id: recId,
+              recipient_username: recUser || 'user',
+              content_type: contentType,
+              content: contentType === 'text' ? (payload.content || '') : null,
+              audio_url: audioUrlToSave
+            })
+          });
+
+          if (reviewRes.ok || messageRes.ok) return;
+          console.warn('Supabase rejected submission:', reviewRes.status, await reviewRes.text());
         } catch (supabaseErr) {
+          if (supabaseErr instanceof Error && !(supabaseErr instanceof TypeError)) throw supabaseErr;
           console.warn('Supabase direct message submission failed:', supabaseErr);
         }
       }
 
-      // 3. Fallback to localStorage
-      const allLinks = StorageService.getLinks();
-      const foundLink = allLinks.find(l => l.id === linkId);
-      const newMessage: Message = {
-        id: Math.random().toString(36).substr(2, 9),
-        linkId,
-        userId: payload.recipientId || foundLink?.userId || 'unknown',
-        contentType,
-        content: payload.content,
-        audioContent: payload.audioBase64,
-        createdAt: Date.now()
-      };
-      StorageService.saveMessage(newMessage);
+      throw new Error("Your message couldn't be delivered. Check your connection and try again.");
     }
   },
 
@@ -995,6 +1048,7 @@ export const api = {
       }
 
       // 2. Try Supabase direct
+      await ensureFreshToken();
       const token = getAuthToken();
       if (SUPABASE_URL && SUPABASE_ANON) {
         try {
@@ -1056,6 +1110,7 @@ export const api = {
       }
 
       // 2. Try Supabase direct
+      await ensureFreshToken();
       const token = getAuthToken();
       if (SUPABASE_URL && SUPABASE_ANON) {
         try {
@@ -1105,6 +1160,7 @@ export const api = {
       } catch {}
 
       // 2. Try Supabase direct
+      await ensureFreshToken();
       const token = getAuthToken();
       if (SUPABASE_URL && SUPABASE_ANON) {
         try {
@@ -1159,6 +1215,7 @@ export const api = {
       } catch {}
 
       // 2. Try Supabase direct
+      await ensureFreshToken();
       const token = getAuthToken();
       if (SUPABASE_URL && SUPABASE_ANON) {
         try {
@@ -1192,6 +1249,7 @@ export const api = {
       } catch {}
 
       // 2. Try Supabase direct
+      await ensureFreshToken();
       const token = getAuthToken();
       if (SUPABASE_URL && SUPABASE_ANON) {
         try {
@@ -1233,6 +1291,7 @@ export const api = {
       } catch {}
 
       // 2. Try Supabase direct
+      await ensureFreshToken();
       const token = getAuthToken();
       if (SUPABASE_URL && SUPABASE_ANON) {
         const res = await fetch(`${SUPABASE_URL}/rest/v1/broadcasts`, {
@@ -1269,6 +1328,7 @@ export const api = {
       try {
         await request(`/admin/broadcasts/${id}`, { method: 'DELETE' });
       } catch {
+        await ensureFreshToken();
         const token = getAuthToken();
         if (SUPABASE_URL && SUPABASE_ANON) {
           try {
@@ -1407,6 +1467,7 @@ export const api = {
         try {
           const fileExt = file instanceof File ? file.name.split('.').pop() || 'png' : 'png';
           const fileName = `avatar-${userId}-${Date.now()}.${fileExt}`;
+          await ensureFreshToken();
           const token = getAuthToken();
 
           const uploadRes = await fetch(`${SUPABASE_URL}/storage/v1/object/avatars/${fileName}`, {
@@ -1465,6 +1526,7 @@ export const api = {
       }
 
       // 2. Try Supabase direct
+      await ensureFreshToken();
       const token = getAuthToken();
       if (SUPABASE_URL && SUPABASE_ANON) {
         try {

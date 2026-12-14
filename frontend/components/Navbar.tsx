@@ -1,78 +1,161 @@
-
-import React from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useLocation, Link, NavLink } from 'react-router-dom';
+import { Menu, X, LogOut, Shield, LayoutGrid, UserRound, HelpCircle } from 'lucide-react';
 import { User } from '../types';
-import { StorageService } from '../services/storage';
+import { api } from '../services/api';
+import Avatar from './Avatar';
 
 interface NavbarProps {
   user: User | null;
   setUser: (user: User | null) => void;
 }
 
+export const Logo: React.FC = () => (
+  <span className="flex items-center gap-2">
+    <span className="w-7 h-7 rounded-lg bg-accent-strong flex items-center justify-center">
+      <span className="block w-3 h-3 rounded-full border-2 border-white" />
+    </span>
+    <span className="font-display font-bold text-[17px] text-fg">MirrorMe</span>
+  </span>
+);
+
+const linkClass = ({ isActive }: { isActive: boolean }) =>
+  `px-3 h-9 inline-flex items-center rounded-lg text-sm font-medium transition-colors ${
+    isActive ? 'text-fg bg-raised' : 'text-muted hover:text-fg'
+  }`;
+
 const Navbar: React.FC<NavbarProps> = ({ user, setUser }) => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => setOpen(false), [location.pathname]);
+
+  useEffect(() => {
+    document.body.style.overflow = open ? 'hidden' : '';
+    return () => { document.body.style.overflow = ''; };
+  }, [open]);
 
   const handleLogout = () => {
-    StorageService.setCurrentUser(null);
+    api.auth.logout();
     setUser(null);
     navigate('/');
   };
 
-  return (
-    <nav className="fixed top-0 left-0 right-0 z-50 bg-slate-950 border-b border-white/10 px-6 py-4 flex justify-between items-center shadow-lg shadow-black/50">
-      <Link to="/" className="flex items-center space-x-2">
-        <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-          <span className="text-white font-bold text-xl leading-none">M</span>
+  const isPublicLink = location.pathname.startsWith('/u/');
+
+  // Guests opening a review link only need the brand and an optional way to get their own link.
+  if (isPublicLink && !user) {
+    return (
+      <nav className="fixed top-0 inset-x-0 z-50 h-14 bg-ink/90 backdrop-blur border-b border-line">
+        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between">
+          <Link to="/"><Logo /></Link>
+          <Link to="/register" className="text-sm font-medium text-muted hover:text-fg">
+            Get your own link
+          </Link>
         </div>
-        <span className="text-xl font-extrabold bg-clip-text text-transparent bg-gradient-to-r from-white to-gray-400">MirrorMe</span>
-      </Link>
-      
-      <div className="flex items-center space-x-6">
-        <Link to="/workflow" className="text-sm font-medium text-slate-400 hover:text-white transition-colors">How it Works</Link>
-        {user ? (
-          <>
-            <Link to="/dashboard" className="text-sm font-medium hover:text-indigo-400 transition-colors">Dashboard</Link>
-            {user.role === 'admin' && (
-              <Link to="/admin" className="text-sm font-medium text-purple-400 hover:text-purple-300 transition-colors flex items-center gap-1">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
-                Admin Panel
-              </Link>
+      </nav>
+    );
+  }
+
+  return (
+    <>
+      <nav className="fixed top-0 inset-x-0 z-50 h-14 bg-ink/90 backdrop-blur border-b border-line">
+        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
+          <Link to="/" className="shrink-0"><Logo /></Link>
+
+          {/* Desktop */}
+          <div className="hidden md:flex items-center gap-1">
+            <NavLink to="/workflow" className={linkClass}>How it works</NavLink>
+            {user ? (
+              <>
+                <NavLink to="/dashboard" className={linkClass}>Inbox</NavLink>
+                {user.role === 'admin' && <NavLink to="/admin" className={linkClass}>Admin</NavLink>}
+                <div className="w-px h-5 bg-line mx-2" />
+                <Link
+                  to="/profile"
+                  className="flex items-center gap-2 h-9 pl-1 pr-3 rounded-full border border-line hover:border-line-strong transition-colors"
+                >
+                  <Avatar user={user} size={28} />
+                  <span className="text-sm font-medium max-w-[140px] truncate">@{user.username}</span>
+                </Link>
+                <button onClick={handleLogout} className="icon-btn" title="Sign out" aria-label="Sign out">
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </>
+            ) : (
+              <>
+                <NavLink to="/login" className={linkClass}>Log in</NavLink>
+                <Link to="/register" className="btn btn-primary btn-sm ml-1">Get started</Link>
+              </>
             )}
-            <Link 
-              to="/profile" 
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 hover:bg-white/10 hover:border-indigo-500/50 transition-all text-sm group"
-              title="Profile Settings"
+          </div>
+
+          {/* Mobile trigger */}
+          <div className="flex md:hidden items-center gap-2">
+            {!user && <Link to="/register" className="btn btn-primary btn-sm">Get started</Link>}
+            <button
+              onClick={() => setOpen(o => !o)}
+              className="icon-btn"
+              aria-label={open ? 'Close menu' : 'Open menu'}
+              aria-expanded={open}
             >
-              {user.avatarUrl ? (
-                <img src={user.avatarUrl} alt={user.username} className="w-6 h-6 rounded-full object-cover ring-1 ring-indigo-500/50" />
-              ) : (
-                <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-indigo-500 to-purple-500 flex items-center justify-center text-[10px] font-bold text-white shadow">
-                  {user.username[0]?.toUpperCase() || 'U'}
-                </div>
-              )}
-              <span className="font-semibold text-slate-200 group-hover:text-white transition-colors">@{user.username}</span>
-            </Link>
-            <button 
-              onClick={handleLogout}
-              className="px-4 py-2 text-sm font-semibold rounded-full bg-white/5 border border-white/10 hover:bg-white/10 transition-all"
-            >
-              Sign Out
+              {open ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
-          </>
-        ) : (
-          <>
-            <Link to="/login" className="text-sm font-medium hover:text-indigo-400 transition-colors">Login</Link>
-            <Link 
-              to="/register" 
-              className="px-6 py-2 text-sm font-bold rounded-full bg-indigo-600 hover:bg-indigo-500 transition-all text-white shadow-lg shadow-indigo-600/30"
-            >
-              Get Started
-            </Link>
-          </>
-        )}
-      </div>
-    </nav>
+          </div>
+        </div>
+      </nav>
+
+      {/* Mobile sheet */}
+      {open && (
+        <div className="md:hidden fixed inset-0 top-14 z-40 bg-ink animate-fade-in">
+          <div className="px-4 py-4 space-y-1">
+            {user && (
+              <div className="flex items-center gap-3 px-3 py-3 mb-2 card">
+                <Avatar user={user} size={40} />
+                <div className="min-w-0">
+                  <p className="font-semibold truncate">@{user.username}</p>
+                  <p className="text-xs text-muted truncate">{user.email}</p>
+                </div>
+              </div>
+            )}
+            {user ? (
+              <>
+                <MobileLink to="/dashboard" icon={<LayoutGrid className="w-5 h-5" />}>Inbox</MobileLink>
+                {user.role === 'admin' && <MobileLink to="/admin" icon={<Shield className="w-5 h-5" />}>Admin</MobileLink>}
+                <MobileLink to="/profile" icon={<UserRound className="w-5 h-5" />}>Profile</MobileLink>
+                <MobileLink to="/workflow" icon={<HelpCircle className="w-5 h-5" />}>How it works</MobileLink>
+                <button
+                  onClick={handleLogout}
+                  className="w-full flex items-center gap-3 px-3 h-12 rounded-xl text-danger font-medium hover:bg-raised"
+                >
+                  <LogOut className="w-5 h-5" />
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <>
+                <MobileLink to="/workflow" icon={<HelpCircle className="w-5 h-5" />}>How it works</MobileLink>
+                <MobileLink to="/login" icon={<UserRound className="w-5 h-5" />}>Log in</MobileLink>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </>
   );
 };
+
+const MobileLink: React.FC<{ to: string; icon: React.ReactNode; children: React.ReactNode }> = ({ to, icon, children }) => (
+  <NavLink
+    to={to}
+    className={({ isActive }) =>
+      `flex items-center gap-3 px-3 h-12 rounded-xl font-medium ${isActive ? 'bg-raised text-fg' : 'text-muted hover:text-fg hover:bg-raised'}`
+    }
+  >
+    {icon}
+    {children}
+  </NavLink>
+);
 
 export default Navbar;

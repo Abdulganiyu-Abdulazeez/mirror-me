@@ -56,33 +56,21 @@ const Auth: React.FC<AuthProps> = ({ mode, setUser }) => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-6">
-      <div className="max-w-md w-full space-y-8 glass p-10 rounded-[2.5rem] border-white/10 shadow-2xl relative">
-        <div className="absolute top-0 left-0 -mt-8 -ml-8 w-24 h-24 bg-indigo-500/20 blur-[40px] rounded-full" />
-        <div className="text-center">
-          <h2 className="text-3xl font-extrabold mb-2">
-            {mode === 'login' ? 'Welcome Back' : 'Join MirrorMe'}
-          </h2>
-          <p className="text-slate-400">
-            {mode === 'login' 
-              ? 'Enter your details to check your mirrors' 
-              : 'Create your account to start receiving feedback'}
-          </p>
-        </div>
+    <main className="min-h-dvh flex items-start sm:items-center justify-center px-4 pt-24 pb-10">
+      <div className="w-full max-w-sm">
+        <h1 className="text-2xl sm:text-3xl font-bold mb-1">
+          {mode === 'login' ? 'Welcome back' : 'Create your account'}
+        </h1>
+        <p className="text-muted mb-7">
+          {mode === 'login' ? 'Sign in to read your messages.' : 'Get a link people can message you through.'}
+        </p>
 
         {error && (
-          <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/50 text-red-500 text-sm font-medium">
-            {error}
-          </div>
+          <div className="mb-5 p-3 rounded-xl bg-danger-soft text-danger text-sm">{error}</div>
         )}
 
-        {/* Google OAuth Button */}
-        <button
-          type="button"
-          onClick={handleGoogleLogin}
-          className="w-full py-3.5 px-4 bg-white/10 hover:bg-white/15 border border-white/20 rounded-2xl font-semibold text-white flex items-center justify-center gap-3 transition-all active:scale-95 shadow-md hover:shadow-indigo-500/10"
-        >
-          <svg className="w-5 h-5" viewBox="0 0 24 24">
+        <button type="button" onClick={handleGoogleLogin} className="btn btn-secondary w-full h-12">
+          <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
             <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
             <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
             <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
@@ -91,88 +79,68 @@ const Auth: React.FC<AuthProps> = ({ mode, setUser }) => {
           Continue with Google
         </button>
 
-        <div className="relative flex items-center justify-center">
-          <div className="border-t border-white/10 w-full" />
-          <span className="bg-slate-900 px-3 text-xs uppercase tracking-wider text-slate-500 font-semibold absolute">or</span>
+        <div className="flex items-center gap-3 my-6 text-xs text-subtle">
+          <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
         </div>
 
-        <form onSubmit={handleAuth} className="space-y-6">
-          <div className="space-y-4">
+        <form onSubmit={handleAuth} className="space-y-4">
+          <div>
+            <label className="label" htmlFor="auth-user">{mode === 'login' ? 'Username or email' : 'Username'}</label>
+            <input
+              id="auth-user"
+              type="text"
+              value={username}
+              onChange={e => setUsername(e.target.value)}
+              placeholder={mode === 'login' ? 'you@example.com' : 'yourname'}
+              autoComplete="username"
+              autoCapitalize="none"
+              className="field"
+              required
+            />
+          </div>
+          {mode === 'register' && (
             <div>
-              <label className="block text-sm font-medium text-slate-400 mb-1.5">
-                {mode === 'login' ? 'Username or Email' : 'Username'}
-              </label>
-              <input 
-                type="text" 
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder={mode === 'login' ? 'username or your-email@example.com' : 'johndoe'}
-                className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all shadow-inner"
-                required
-              />
+              <label className="label" htmlFor="auth-email">Email</label>
+              <input id="auth-email" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className="field" required />
             </div>
-            {mode === 'register' && (
-              <div>
-                <label className="block text-sm font-medium text-slate-400 mb-1.5">Email Address</label>
-                <input 
-                  type="email" 
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="john@example.com"
-                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all shadow-inner"
-                  required
-                />
-              </div>
-            )}
-            <div>
-              <label className="block text-sm font-medium text-slate-400 mb-1.5">Password</label>
-              <div className="relative">
-                <input 
-                  type={showPassword ? "text" : "password"} 
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-4 pr-12 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all shadow-inner text-white placeholder-slate-500"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-200 transition-colors focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded-lg"
-                >
-                  {showPassword ? (
-                    <EyeOff className="w-5 h-5" />
-                  ) : (
-                    <Eye className="w-5 h-5" />
-                  )}
-                </button>
-              </div>
+          )}
+          <div>
+            <label className="label" htmlFor="auth-pass">Password</label>
+            <div className="relative">
+              <input
+                id="auth-pass"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                className="field pr-12"
+                required
+                minLength={mode === 'register' ? 6 : undefined}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="icon-btn absolute right-1.5 top-1/2 -translate-y-1/2"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
           </div>
 
-          <button 
-            type="submit"
-            disabled={loading}
-            className="w-full py-4 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-2xl font-bold text-lg shadow-xl shadow-indigo-600/30 transition-all active:scale-95"
-          >
-            {loading ? 'Please wait...' : mode === 'login' ? 'Sign In' : 'Create Account'}
+          <button type="submit" disabled={loading} className="btn btn-primary w-full h-12 !mt-6">
+            {loading ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}
           </button>
         </form>
 
-        <div className="text-center pt-4">
-          <p className="text-sm text-slate-500">
-            {mode === 'login' ? "Don't have an account?" : "Already have an account?"}{' '}
-            <Link 
-              to={mode === 'login' ? '/register' : '/login'} 
-              className="text-indigo-400 font-bold hover:text-indigo-300"
-            >
-              {mode === 'login' ? 'Sign Up' : 'Log In'}
-            </Link>
-          </p>
-        </div>
+        <p className="text-sm text-muted text-center mt-6">
+          {mode === 'login' ? "Don't have an account? " : 'Already have an account? '}
+          <Link to={mode === 'login' ? '/register' : '/login'} className="text-accent font-medium hover:underline">
+            {mode === 'login' ? 'Sign up' : 'Log in'}
+          </Link>
+        </p>
       </div>
-    </div>
+    </main>
   );
 };
 
